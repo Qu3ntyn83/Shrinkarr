@@ -392,6 +392,18 @@ def test_german_fix_movie_and_opt_out(fresh):
         assert [i["title"] for i in c.get("/api/items?state=deutsch").json()] == []      # Dune ist Vorschlag, nicht offen
 
 
+def test_german_fix_order_whole_seasons_first(fresh):
+    cfg = dict(db.settings(), german_enabled=True)
+    row = dict(title="x", kind="german", eligible=1, resolution=1080, cur_size=1, floor_size=0)
+    db.upsert_item("sonarr", "1:1", **dict(row, title="gemischt 5/10", episodes=10, foreign_n=5))
+    db.upsert_item("sonarr", "2:1", **dict(row, title="ganz 8", episodes=8, foreign_n=8))
+    db.upsert_item("sonarr", "3:1", **dict(row, title="gemischt 1/24", episodes=24, foreign_n=1))
+    db.upsert_item("sonarr", "4:1", **dict(row, title="ganz 22", episodes=22, foreign_n=22))
+    db.upsert_item("radarr", "9", **dict(row, title="Film", episodes=1, foreign_n=1))
+    order = [i["title"] for i in engine.candidates(cfg, 20)]
+    assert order == ["ganz 22", "ganz 8", "Film", "gemischt 1/24", "gemischt 5/10"]
+
+
 def test_missing_recycle_bin_blocks_only_that_system(fresh):
     db.save_settings({"dry_run": False, "max_grabs": 10, "max_active": 10})
     mock_arr.S["recycle"] = "/x"

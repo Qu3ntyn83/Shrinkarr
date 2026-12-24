@@ -450,7 +450,12 @@ def candidates(cfg, limit):
     where = f"eligible=1 AND kind IN (%s) AND ({states} OR (state IN ('kein_treffer','fehler') AND last_search < ?))"
     special = [k for k in ("german", "upgrade", "recode") if cfg[k + "_enabled"]]
     ups = db.items(where % ",".join("?" * len(special)), (*special, cutoff),
-                   "state='vorschlag' DESC, kind, resolution, cur_size LIMIT %d" % (int(limit) // 2)) if special else []
+                   "state='vorschlag' DESC, kind, "
+                   # Deutsch nachziehen: erst ganze Staffeln (ein Paket behebt viele Folgen, die größten zuerst),
+                   # dann gemischte Staffeln mit den wenigsten offenen Folgen
+                   "CASE WHEN kind='german' AND foreign_n < episodes THEN 1 ELSE 0 END, "
+                   "CASE WHEN kind='german' AND foreign_n >= episodes THEN -foreign_n ELSE foreign_n END, "
+                   "resolution, cur_size LIMIT %d" % (int(limit) // 2)) if special else []
     order = "state='vorschlag' DESC, cur_size - floor_size DESC LIMIT %d" % (int(limit) - len(ups))
     per = [db.items("system=? AND " + where % "?", (sys_, "shrink", cutoff), order) for sys_ in ("radarr", "sonarr")]
     shr = []                                    # Filme und Staffeln abwechselnd, sonst verdrängen große Staffeln alle Filme
