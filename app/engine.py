@@ -74,7 +74,9 @@ def _season_info(files, fallback_runtime):
     return {"q": q, "resolution": _resolution(q["resolution"], mi.get("resolution")),
             "codec": rules.codec_of(mi.get("videoCodec")), "hdr": _is_hdr(ref_file),
             "runtime": sum(runtimes) if all(runtimes) else fallback_runtime,
-            "size": sum(int(f.get("size") or 0) for f in files), "langs": _lang_names(ref_file)}
+            "size": sum(int(f.get("size") or 0) for f in files),
+            # nur Sprachen, die in jeder Folge vorhanden sind
+            "langs": sorted(set.intersection(*(set(rules.audio_langs(f)) for f in files)))}
 
 
 def scan(system, cfg):
@@ -153,7 +155,7 @@ def _prepare(item, cfg):
         f = m.get("movieFile") or {}
         ctx = {"cur_size": int(f.get("size") or 0), "quality_id": item["quality_id"], "kind": item["kind"],
                "resolution": item["resolution"], "runtime_sec": item["runtime_sec"], "source": item["source"],
-               "langs": _lang_names(f), "files": [f.get("id")], "episodes": 1, "hdr": _is_hdr(f),
+               "langs": rules.audio_langs(f), "files": [f.get("id")], "episodes": 1, "hdr": _is_hdr(f),
                "params": {"movieId": int(item["ref"])}}
         return ctx if f and item["eligible"] else None
     sid, season, files = _season_files(item)
@@ -357,8 +359,12 @@ def candidates(cfg, limit):
     special = [k for k in ("upgrade", "recode") if cfg[k + "_enabled"]]
     ups = db.items(where % ",".join("?" * len(special)), (*special, cutoff),
                    "state='vorschlag' DESC, kind, resolution, cur_size LIMIT %d" % (int(limit) // 2)) if special else []
-    shr = db.items(where % "?", ("shrink", cutoff), "state='vorschlag' DESC, cur_size - floor_size DESC "
-                   "LIMIT %d" % (int(limit) - len(ups)))
+    order = "state='vorschlag' DESC, cur_size - floor_size DESC LIMIT %d" % (int(limit) - len(ups))
+    per = [db.items("system=? AND " + where % "?", (sys_, "shrink", cutoff), order) for sys_ in ("radarr", "sonarr")]
+    shr = []                                    # Filme und Staffeln abwechselnd, sonst verdrängen große Staffeln alle Filme
+    for i in range(max(map(len, per))):
+        shr += per[0][i:i + 1] + per[1][i:i + 1]
+    shr = shr[:int(limit) - len(ups)]
     out = []                                    # abwechselnd, damit die Download-Grenze keine Art aushungert
     for i in range(max(len(ups), len(shr))):
         out += shr[i:i + 1] + ups[i:i + 1]
@@ -381,9 +387,12 @@ def run(scan_only=False):
         track_all(cfg)
         if not scan_only:
             active = len(db.items("state='geladen'"))
+            blocked = set()
             for it in candidates(cfg, cfg["max_searches"]):
                 if not cfg["dry_run"] and (grabbed >= cfg["max_grabs"] or active + grabbed >= cfg["max_active"]):
                     break
+                if it["system"] in blocked:
+                    continue
                 STATUS["step"] = f"Suche: {it['title']}"
                 try:
                     ctx, best = search(it, cfg)
@@ -397,7 +406,7 @@ def run(scan_only=False):
                     db.update_item(it["id"], note=str(e))
                     db.log("warn", it["system"], it["title"], str(e))
                     if "Papierkorb" in str(e) or "nicht erreichbar" in str(e):
-                        break
+                        blocked.add(it["system"])      # dieses System für den Rest des Laufs auslassen
         result = ("eingelesen" if scan_only else
                   f"{searched} gesucht, " + (f"{proposed} Vorschläge (Testlauf)" if cfg["dry_run"]
                                               else f"{grabbed} geladen"))

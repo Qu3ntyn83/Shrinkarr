@@ -64,20 +64,41 @@ _DUAL = re.compile(r"(?<![a-z0-9])(dl|dual|ml|multi)(?![a-z0-9])", re.I)
 
 
 def language_ok(release, mode, current_langs=()):
-    """'keep': alle Sprachen der vorhandenen Datei müssen wieder dabei sein. Ein deutsches Release mit DL/Dual/ML
-    im Titel gilt als Deutsch plus Originalton, auch wenn Sonarr/Radarr nur 'German' daraus liest."""
+    """'german': deutsche Tonspur Pflicht. 'keep': alle Tonsprachen der vorhandenen Datei müssen wieder dabei sein;
+    ein deutsches Release mit DL/Dual/ML im Titel gilt als Deutsch plus Originalton. Sind die Sprachen der
+    vorhandenen Datei unbekannt, gilt sicherheitshalber die Regel 'german'."""
     if mode == "any":
         return True
-    if mode == "keep":
-        langs = {(l.get("name") or "").lower() for l in release.get("languages") or [] if isinstance(l, dict)}
-        title = release.get("title") or ""
-        if has_german(release):
-            langs.add("german")
-        missing = {c.lower() for c in current_langs} - langs
-        if missing and "german" in langs and _DUAL.search(title):
-            missing = set()
-        return not missing
-    return has_german(release)
+    current = {c.lower() for c in current_langs}
+    if mode != "keep" or not current:
+        return has_german(release)
+    german = has_german(release)
+    if "german" in current and not german:
+        return False
+    langs = {(l.get("name") or "").lower() for l in release.get("languages") or [] if isinstance(l, dict)}
+    if german:
+        langs.add("german")
+    missing = current - langs
+    return not missing or (german and bool(_DUAL.search(release.get("title") or "")))
+
+
+_ISO = {"ger": "German", "deu": "German", "de": "German", "eng": "English", "en": "English", "fre": "French",
+        "fra": "French", "fr": "French", "spa": "Spanish", "es": "Spanish", "ita": "Italian", "it": "Italian",
+        "jpn": "Japanese", "ja": "Japanese", "kor": "Korean", "ko": "Korean", "dut": "Dutch", "nld": "Dutch",
+        "swe": "Swedish", "dan": "Danish", "nor": "Norwegian", "pol": "Polish", "rus": "Russian", "tur": "Turkish",
+        "por": "Portuguese", "chi": "Chinese", "zho": "Chinese"}
+
+
+def audio_langs(file):
+    """Tonsprachen einer vorhandenen Datei. Maßgeblich sind die echten Tonspuren (mediaInfo.audioLanguages);
+    das Feld 'languages' stammt oft nur aus dem Dateinamen und dient als Ersatz."""
+    raw = ((file.get("mediaInfo") or {}).get("audioLanguages") or "").lower()
+    tracks = {_ISO.get(t.strip(), t.strip().capitalize()) for t in re.split(r"[/,; ]+", raw)
+              if t.strip() and t.strip() not in ("und", "zxx", "mul", "unknown")}
+    if tracks:
+        return sorted(tracks)
+    return sorted({l.get("name") for l in file.get("languages") or []
+                   if isinstance(l, dict) and l.get("name") and l.get("name") != "Unknown"})
 
 
 def blocking_rejections(release):

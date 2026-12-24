@@ -49,14 +49,25 @@ def test_german_detection():
     assert not rules.has_german({"title": "The.Germans.Burger.2020.1080p", "languages": []})
 
 
-def test_keep_languages_understands_dl():
+def test_keep_languages():
+    rel = lambda title, *langs: {"title": title, "languages": [{"name": n} for n in langs]}
     cur = ("German", "English")
-    assert rules.language_ok({"title": "F.German.DL.1080p", "languages": [{"name": "German"}]}, "keep", cur)
-    assert rules.language_ok({"title": "F.1080p", "languages": [{"name": "German"}, {"name": "English"}]}, "keep", cur)
-    assert not rules.language_ok({"title": "F.German.AC3.1080p", "languages": [{"name": "German"}]}, "keep", cur)
-    assert not rules.language_ok({"title": "F.DL.1080p", "languages": [{"name": "English"}]}, "keep", cur)
-    assert not rules.language_ok({"title": "F.MULTi.1080p", "languages": [{"name": "French"}]}, "keep", cur)
-    assert rules.language_ok({"title": "F.German.1080p", "languages": []}, "keep", ("German",))
+    assert rules.language_ok(rel("F.German.DL.1080p", "German"), "keep", cur)
+    assert rules.language_ok(rel("F.1080p", "German", "English"), "keep", cur)
+    assert not rules.language_ok(rel("F.German.AC3.1080p", "German"), "keep", cur)       # Originalton ginge verloren
+    assert not rules.language_ok(rel("F.S03.1080p.x265.English-JBENT", "English"), "keep", cur)   # Deutsch ginge verloren
+    assert not rules.language_ok(rel("F.DL.1080p", "English"), "keep", cur)
+    assert not rules.language_ok(rel("F.MULTi.1080p", "French"), "keep", cur)
+    assert rules.language_ok(rel("F.German.1080p"), "keep", ("German",))
+    assert rules.language_ok(rel("F.1080p", "English"), "keep", ("English",))            # rein englische Vorlage
+    assert not rules.language_ok(rel("F.1080p", "English"), "keep", ())                  # unbekannt -> Deutsch Pflicht
+    assert rules.language_ok(rel("F.German.1080p"), "keep", ())
+    # echte Tonspuren schlagen das Feld aus dem Dateinamen
+    f = {"languages": [{"name": "English"}], "mediaInfo": {"audioLanguages": "ger/eng"}}
+    assert rules.audio_langs(f) == ["English", "German"]
+    assert rules.audio_langs({"languages": [{"name": "English"}], "mediaInfo": {"audioLanguages": "deu"}}) == ["German"]
+    assert rules.audio_langs({"languages": [{"name": "English"}], "mediaInfo": {"audioLanguages": "und"}}) == ["English"]
+    assert rules.audio_langs({"languages": [], "mediaInfo": {}}) == []
     assert rules.lowest_floor_bytes(6000, 1080, None, av1=False) == rules.floor_bytes(6000, 1080, "h265")
 
 
@@ -279,6 +290,32 @@ def test_replace_av1(fresh):
     assert av["state"] == "importiert" and av["note"].startswith("AV1 ersetzt durch H265") and av["saved"] < 0
     engine.run()                                                     # jetzt x265: kein AV1-Kandidat mehr
     assert by_title()["Avfilm (2023)"]["state"] == "importiert"
+
+
+def test_keep_mode_never_drops_german(fresh):
+    """Sonarr führt die Staffel als 'English', die Dateien haben aber deutsche und englische Tonspur."""
+    for f in mock_arr.S["epfiles"]:
+        f["languages"] = [mock_arr.EN]
+        f["mediaInfo"]["audioLanguages"] = "ger/eng"
+    db.save_settings({"language_mode": "keep", "radarr_url": ""})
+    engine.run()
+    dark = by_title()["Dark – Staffel 1"]
+    assert json.loads(dark["cand"])["guid"] == "s1"                 # German.DL, nicht das kleinere englische s3
+    assert "Sprache passt nicht" in dark["note"]
+
+
+def test_missing_recycle_bin_blocks_only_that_system(fresh):
+    db.save_settings({"dry_run": False, "max_grabs": 10, "max_active": 10})
+    mock_arr.S["recycle"] = "/x"
+    import app.arr as arr_mod
+    orig = arr_mod.recycle_bin
+    arr_mod.recycle_bin = lambda system: "" if system == "sonarr" else "/x"
+    try:
+        engine.run()
+    finally:
+        arr_mod.recycle_bin = orig
+    grabs = httpx.get(MOCK + "/_state").json()["grabs"]
+    assert "s1" not in grabs and len(grabs) >= 3                   # Filme laufen trotz gesperrter Serien
 
 
 def test_max_active_blocks_new_grabs(fresh):
