@@ -250,6 +250,25 @@ def test_upgrade_low_quality(fresh):
         assert c.put("/api/settings", json={"upgrade_min_gb": 5, "upgrade_max_gb": 2}).status_code == 422
 
 
+def test_replace_av1(fresh):
+    engine.run()
+    assert by_title()["Avfilm (2023)"]["kind"] == "shrink" and httpx.get(MOCK + "/_state").json()["searches"] == 5
+    db.save_settings({"recode_enabled": True, "dry_run": False, "max_grabs": 10, "max_active": 10, "allow_av1": True})
+    engine.run()
+    av = by_title()["Avfilm (2023)"]
+    assert av["kind"] == "recode" and av["state"] == "geladen"
+    assert "a1" in httpx.get(MOCK + "/_state").json()["grabs"]       # x265 5 GB; AV1 trotz allow_av1 ausgeschlossen
+    reasons = {w["title"].split(".")[-1]: w["reason"] for w in json.loads(av["rejected"])}
+    assert reasons["AV1-GRP"] == "AV1 nicht erlaubt" and reasons["x264-BIG"] == "über dem Größenbereich"
+    httpx.post(MOCK + "/_advance")
+    for _ in range(3):
+        engine.track_all(db.settings())
+    av = by_title()["Avfilm (2023)"]
+    assert av["state"] == "importiert" and av["note"].startswith("AV1 ersetzt durch H265") and av["saved"] < 0
+    engine.run()                                                     # jetzt x265: kein AV1-Kandidat mehr
+    assert by_title()["Avfilm (2023)"]["state"] == "importiert"
+
+
 def test_max_active_blocks_new_grabs(fresh):
     db.save_settings({"dry_run": False, "max_active": 2})
     engine.run()

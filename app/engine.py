@@ -31,8 +31,9 @@ def _is_hdr(file):
     return bool(mi.get("videoDynamicRange") or mi.get("videoDynamicRangeType"))
 
 
-def _classify(size, runtime, resolution, tagged, cfg, complete=True):
-    """(Art, Grund fürs Auslassen). Art 'upgrade' = unter der Zielauflösung und Aufwerten ist eingeschaltet."""
+def _classify(size, runtime, resolution, tagged, cfg, complete=True, codec=""):
+    """(Art, Grund fürs Auslassen). 'upgrade' = unter der Zielauflösung, 'recode' = AV1-Datei, sonst 'shrink';
+    die beiden Sonderarten nur, wenn sie eingeschaltet sind."""
     if not complete:
         return "shrink", "Staffel unvollständig"
     if tagged:
@@ -41,6 +42,8 @@ def _classify(size, runtime, resolution, tagged, cfg, complete=True):
         return "shrink", "Laufzeit unbekannt"
     if cfg["upgrade_enabled"] and resolution and int(rules.res_bucket(resolution)) < int(cfg["upgrade_target"]):
         return "upgrade", ""
+    if cfg["recode_enabled"] and resolution and codec == "av1":
+        return "recode", ""
     if not resolution:
         return "shrink", "Auflösung unbekannt"
     if cfg["skip_2160"] and rules.res_bucket(resolution) == "2160":
@@ -53,7 +56,7 @@ def _classify(size, runtime, resolution, tagged, cfg, complete=True):
 
 
 def _store_scan(system, ref, title, size, q, resolution, codec, runtime, tagged, cfg, complete=True, episodes=1):
-    kind, reason = _classify(size, runtime, resolution, tagged, cfg, complete)
+    kind, reason = _classify(size, runtime, resolution, tagged, cfg, complete, codec)
     db.upsert_item(system, ref, title=title, cur_size=size, quality=q.get("name", ""), quality_id=q.get("id"),
                    resolution=resolution, codec=codec, runtime_sec=runtime, source=q.get("source") or "",
                    floor_size=rules.lowest_floor_bytes(runtime, resolution or 1080, cfg["floors"]) if runtime else 0,
@@ -158,7 +161,7 @@ def _prepare(item, cfg):
         return None
     info = _season_info(files, item["runtime_sec"])
     q, runtime, size = info["q"], info["runtime"], info["size"]
-    kind, reason = _classify(size, runtime, info["resolution"], False, cfg)
+    kind, reason = _classify(size, runtime, info["resolution"], False, cfg, codec=info["codec"])
     db.update_item(item["id"], cur_size=size, quality=q["name"], quality_id=q["id"], resolution=info["resolution"],
                    source=q["source"], codec=info["codec"], runtime_sec=runtime, kind=kind, episodes=len(files),
                    floor_size=rules.lowest_floor_bytes(runtime, info["resolution"] or 1080, cfg["floors"]) if runtime else 0,
@@ -178,7 +181,8 @@ def search(item, cfg):
         db.update_item(item["id"], state="neu", cand="", note="aktuell nichts zu tun")
         return None, None
     found = arr.releases(item["system"], **ctx["params"])
-    best, why = (rules.choose_upgrade if ctx["kind"] == "upgrade" else rules.choose)(found, ctx, cfg)
+    pick = {"upgrade": rules.choose_upgrade, "recode": rules.choose_recode}.get(ctx["kind"], rules.choose)
+    best, why = pick(found, ctx, cfg)
     summary = rules.summarize(why)
     why.sort(key=lambda w: (-w["stage"], -w["size"]))      # Beinahe-Treffer zuerst
     cand = ""
@@ -208,7 +212,7 @@ def grab(item, cfg, ctx=None, release=None):
                    old_size=ctx["cur_size"], old_files=json.dumps(ctx["files"]), new_size=0, saved=0,
                    note="an den Download-Client übergeben")
     db.log("info", system, item["title"],
-           f"{'Aufwerten' if ctx['kind'] == 'upgrade' else 'Verkleinern'}: {release['title']} "
+           f"{ {'upgrade': 'Aufwerten', 'recode': 'AV1 ersetzen'}.get(ctx['kind'], 'Verkleinern') }: {release['title']} "
            f"({release['size'] / GB:.1f} GB statt {ctx['cur_size'] / GB:.1f} GB)")
 
 
@@ -232,14 +236,17 @@ def _german_audio(files):
 def _finish(item, files, cfg):
     new_size = sum(int(f.get("size") or 0) for f in files)
     saved = item["old_size"] - new_size
-    upgrade = item["kind"] == "upgrade"
+    kind = item["kind"]
     problems = []
     mi = files[0].get("mediaInfo") or {}
     q = rules.quality_of(files[0])
     resolution = _resolution(q["resolution"], mi.get("resolution")) or item["resolution"]
-    if upgrade:
+    if kind == "upgrade":
         if int(rules.res_bucket(resolution)) < int(cfg["upgrade_target"]):
             problems.append("Zielauflösung nicht erreicht")
+    elif kind == "recode":
+        if rules.codec_of(mi.get("videoCodec")) == "av1":
+            problems.append("immer noch AV1")
     elif saved <= 0:
         problems.append("neue Datei ist nicht kleiner")
     codec = rules.codec_of(mi.get("videoCodec"))
@@ -249,7 +256,8 @@ def _finish(item, files, cfg):
         problems.append("keine deutsche Tonspur erkannt")
     state = "warnung" if problems else "importiert"
     note = ("Bitte prüfen: " + ", ".join(problems) + ". Die alte Datei liegt im Papierkorb."
-            if problems else ("aufgewertet auf " + q["name"] if upgrade else "ersetzt")) \
+            if problems else {"upgrade": "aufgewertet auf " + q["name"],
+                              "recode": "AV1 ersetzt durch " + codec.upper()}.get(kind, "ersetzt")) \
         + (" (Import erzwungen)" if item["forced"] else "")
     db.update_item(item["id"], state=state, new_size=new_size, saved=saved, cur_size=new_size, note=note,
                    quality=q["name"], resolution=resolution, codec=codec)
@@ -342,13 +350,14 @@ def track_all(cfg):
 
 def candidates(cfg, limit):
     """Offene Vorschläge zuerst (nur außerhalb des Testlaufs). Verkleinern nach größtem Abstand zur Mindestbitrate,
-    Aufwerten nach niedrigster Auflösung; ist Aufwerten an, bekommt es die Hälfte der Suchen."""
+    Aufwerten und AV1-Ersatz nach niedrigster Auflösung; sind sie an, bekommen sie zusammen die Hälfte der Suchen."""
     cutoff = time.time() - cfg["cooldown_days"] * 86400
     states = "state='neu'" if cfg["dry_run"] else "state IN ('neu','vorschlag')"
-    where = f"eligible=1 AND kind=? AND ({states} OR (state IN ('kein_treffer','fehler') AND last_search < ?))"
-    ups = db.items(where, ("upgrade", cutoff), "state='vorschlag' DESC, resolution, cur_size LIMIT %d"
-                   % (int(limit) // 2)) if cfg["upgrade_enabled"] else []
-    shr = db.items(where, ("shrink", cutoff), "state='vorschlag' DESC, CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC "
+    where = f"eligible=1 AND kind IN (%s) AND ({states} OR (state IN ('kein_treffer','fehler') AND last_search < ?))"
+    special = [k for k in ("upgrade", "recode") if cfg[k + "_enabled"]]
+    ups = db.items(where % ",".join("?" * len(special)), (*special, cutoff),
+                   "state='vorschlag' DESC, kind, resolution, cur_size LIMIT %d" % (int(limit) // 2)) if special else []
+    shr = db.items(where % "?", ("shrink", cutoff), "state='vorschlag' DESC, CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC "
                    "LIMIT %d" % (int(limit) - len(ups)))
     out = []                                    # abwechselnd, damit die Download-Grenze keine Art aushungert
     for i in range(max(len(ups), len(shr))):

@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, db, engine
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
@@ -95,6 +95,8 @@ def status():
                     "WHERE state IN ('importiert','warnung') AND kind='shrink'").fetchone()
     up = c.execute("SELECT COUNT(*) n, COALESCE(SUM(-saved),0) grown FROM items "
                    "WHERE state IN ('importiert','warnung') AND kind='upgrade'").fetchone()
+    rc = c.execute("SELECT COUNT(*) n, COALESCE(SUM(-saved),0) grown FROM items "
+                   "WHERE state IN ('importiert','warnung') AND kind='recode'").fetchone()
     pot = c.execute("SELECT COALESCE(SUM(json_extract(cand,'$.size')),0) cand, COALESCE(SUM(cur_size),0) cur "
                     "FROM items WHERE state='vorschlag' AND kind='shrink'").fetchone()
     lib = c.execute("SELECT COALESCE(SUM(cur_size),0) size, COUNT(*) n, COALESCE(SUM(eligible),0) el FROM items").fetchone()
@@ -102,7 +104,7 @@ def status():
     return {"version": VERSION, **engine.STATUS, "counts": counts, "saved": row["saved"], "before": row["before"],
             "proposed_savings": pot["cur"] - pot["cand"], "library": lib["size"], "titles": lib["n"],
             "eligible": lib["el"], "upgraded": up["n"], "grown": up["grown"],
-            "upgrade_enabled": cfg["upgrade_enabled"], "dry_run": cfg["dry_run"], "auto_enabled": cfg["auto_enabled"],
+            "recoded": rc["n"], "recode_grown": rc["grown"], "dry_run": cfg["dry_run"], "auto_enabled": cfg["auto_enabled"],
             "run_at": cfg["run_at"],
             "configured": {s: arr.enabled(s) for s in ("radarr", "sonarr")}}
 
@@ -118,6 +120,8 @@ def list_items(state: str = "", system: str = "", q: str = "", sort: str = "", l
         where.append("eligible=1 AND kind='shrink' AND state IN ('neu','kein_treffer')")
     elif state == "aufwerten":
         where.append("eligible=1 AND kind='upgrade' AND state IN ('neu','kein_treffer')")
+    elif state == "av1":
+        where.append("eligible=1 AND kind='recode' AND state IN ('neu','kein_treffer')")
     elif state == "fertig":
         where.append("state IN ('importiert','warnung')")
     elif state == "ruht":
@@ -213,6 +217,9 @@ async def put_settings(request: Request):
         raise HTTPException(422, "Uhrzeit bitte als HH:MM")
     if str(body.get("upgrade_target", "1080")) not in ("720", "1080", "2160"):
         raise HTTPException(422, "Zielauflösung: 720, 1080 oder 2160")
+    for k in ("recode_max_gb", "recode_ep_max_gb"):
+        if k in body and float(body[k]) <= 0:
+            raise HTTPException(422, "Größenbereich muss größer als 0 sein")
     for lo, hi in (("upgrade_min_gb", "upgrade_max_gb"), ("upgrade_ep_min_gb", "upgrade_ep_max_gb")):
         if lo in body and hi in body and not 0 <= float(body[lo]) < float(body[hi]):
             raise HTTPException(422, "Größenbereich: Minimum muss kleiner als Maximum sein")

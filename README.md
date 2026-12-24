@@ -34,6 +34,10 @@ Die Mindestbitrate ist der eigentliche Qualitätsregler. „Gleiche Qualitätsst
 
 Titel unter der Zielauflösung (Standard 1080p) werden nicht verkleinert, sondern durch das **kleinste Release in Zielauflösung** ersetzt, das im gewählten Größenbereich liegt (Film: 2 bis 10 GB, Serien: 0,5 bis 3 GB je Folge). Quelle mindestens WEB-DL, Sprache und Mindestbitrate wie beim Verkleinern. Ist Aufwerten an, bekommt es die Hälfte der Suchen je Lauf. Lässt das Qualitätsprofil in Radarr/Sonarr die Zielstufe nicht zu, wird nichts geladen.
 
+## AV1 ersetzen (optional, standardmäßig aus)
+
+Vorhandene AV1-Dateien werden gegen das **kleinste H.264- oder H.265-Release gleicher Auflösung** getauscht (Film höchstens 12 GB, Serien höchstens 3 GB je Folge; Untergrenze ist die Mindestbitrate). Quelle nicht schlechter als die Vorlage. Bevorzugt das Qualitätsprofil in Radarr/Sonarr AV1 über Custom Formats, holt es AV1 später womöglich zurück; dann AV1 dort abwerten.
+
 ## Sicherheitsnetze
 
 - **Testlauf** ist beim ersten Start aktiv: Shrinkarr sammelt nur Vorschläge. Erst nach dem Abschalten in den Einstellungen lädt es selbst.

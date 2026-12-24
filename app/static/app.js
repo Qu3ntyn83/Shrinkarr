@@ -4,7 +4,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const GB = 1024 ** 3;
 const nf = (n, d = 1) => n.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
 const size = b => b >= 1024 * GB ? nf(b / 1024 / GB, 2) + " TB" : b >= GB ? nf(b / GB) + " GB" : nf(b / 1024 ** 2, 0) + " MB";
-const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"], ["aufwerten", "Aufwerten"],
+const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"], ["aufwerten", "Aufwerten"], ["av1", "AV1"],
   ["kein_treffer", "Kein Treffer"], ["fehler", "Fehler"], ["ruht", "Nichts zu holen"], ["ausgeschlossen", "Ausgeschlossen"]];
 const STATE = { neu: "offen", kein_treffer: "kein Treffer", vorschlag: "Vorschlag", geladen: "unterwegs", importiert: "ersetzt",
   warnung: "prüfen", fehler: "Fehler", ausgeschlossen: "ausgeschlossen" };
@@ -30,7 +30,8 @@ async function loadStatus() {
   const [num, unit] = size(s.saved).split(" ");
   $("#saved").innerHTML = ""; $("#saved").append(num, el("small", "", unit));
   $("#savedSub").textContent = (s.before ? `${nf(100 * s.saved / s.before, 0)} % der ersetzten Titel (vorher ${size(s.before)})`
-    : "noch nichts verkleinert") + (s.upgraded ? ` · ${s.upgraded} aufgewertet (+${size(s.grown)})` : "");
+    : "noch nichts verkleinert") + (s.upgraded ? ` · ${s.upgraded} aufgewertet (+${size(s.grown)})` : "")
+    + (s.recoded ? ` · ${s.recoded}× AV1 ersetzt (${s.recode_grown >= 0 ? "+" : "−"}${size(Math.abs(s.recode_grown))})` : "");
   $("#fLib").textContent = size(s.library);
   $("#fEl").textContent = `${s.eligible} von ${s.titles}`;
   $("#fProp").textContent = c.vorschlag ? `${c.vorschlag} · ${size(Math.max(0, s.proposed_savings))}` : "0";
@@ -60,7 +61,7 @@ async function loadStatus() {
 
 function caliper(it) {
   const wrap = el("div");
-  const done = ["importiert", "warnung"].includes(it.state), up = it.kind === "upgrade";
+  const done = ["importiert", "warnung"].includes(it.state), up = it.kind !== "shrink";
   const from = done ? it.old_size : it.cur_size;
   const target = done ? it.new_size : it.cand ? it.cand.size : 0;
   const base = Math.max(from, up ? target : 0);              // beim Aufwerten ist die neue Datei der Maßstab
@@ -82,7 +83,7 @@ function caliper(it) {
     nums.append(el("span", "", `${size(from)} → ${size(target)}` + (up && it.cand && !done ? ` · ${it.cand.quality || ""}` : "")));
     nums.append(el("strong", "", target < from ? `−${nf(100 * (from - target) / from, 0)} % · ${size(from - target)}` : `+${size(target - from)}`));
   } else {
-    nums.append(el("span", "", up ? "unter der Zielauflösung" : `${nf(it.kbps / 1000)} Mbit/s`));
+    nums.append(el("span", "", it.kind === "upgrade" ? "unter der Zielauflösung" : it.kind === "recode" ? "AV1-Datei" : `${nf(it.kbps / 1000)} Mbit/s`));
     nums.append(el("span", "", !up && it.floor_size ? `Untergrenze ${size(it.floor_size)}` : ""));
   }
   wrap.append(cal, nums);
@@ -95,7 +96,7 @@ function row(it) {
   head.append(el("h2", "", it.title));
   const meta = el("div", "meta");
   meta.append(el("span", "st " + it.state, STATE[it.state] || it.state));
-  if (it.kind === "upgrade") meta.append(el("span", "st up", "aufwerten"));
+  if (it.kind !== "shrink") meta.append(el("span", "st up", it.kind === "recode" ? "AV1 ersetzen" : "aufwerten"));
   meta.append([it.system === "radarr" ? "Film" : "Staffel", it.quality, it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
     .filter(Boolean).join(" · "));
   head.append(meta);

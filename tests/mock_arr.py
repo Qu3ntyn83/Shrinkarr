@@ -45,6 +45,7 @@ def reset():
         movie(6, "Schon klein", 2022, 3.2, 240, codec="x265"),
         movie(7, "Remux", 2015, 28, 120, quality=REMUX),
         movie(8, "Alt", 1999, 1.4, 100, codec="xvid", quality=DVD),
+        movie(9, "Avfilm", 2023, 2.9, 100, codec="AV1"),
     ]}
     S["movie_rel"] = {
         1: [rel("d1", "Dune.2021.German.DL.1080p.BluRay.x265-GRP", 9),
@@ -67,6 +68,11 @@ def reset():
             rel("u5", "Alt.1999.German.1080p.HDTV.x264-GRP", 2.5, quality=HDTV, rejections=()),
             rel("u6", "Alt.1999.German.DL.1080p.BluRay.x265-NOPE", 2.8,
                 rejections=("Bluray-1080p is not wanted in profile",))],
+        9: [rel("a1", "Avfilm.2023.German.DL.1080p.BluRay.x265-GRP", 5),
+            rel("a2", "Avfilm.2023.German.DL.1080p.BluRay.AV1-GRP", 2.5),
+            rel("a3", "Avfilm.2023.German.DL.1080p.BluRay.x264-BIG", 20),
+            rel("a4", "Avfilm.2023.German.DL.720p.BluRay.x265-GRP", 4, quality=HD720),
+            rel("a5", "Avfilm.2023.German.DL.1080p.HDTV.x265-GRP", 4, quality=HDTV)],
         4: [rel("n1", "Nur.Englisch.2018.1080p.BluRay.x265-GRP", 7, langs=(EN,))],
     }
     eps = [{"id": 500 + i, "seriesId": 10, "seasonNumber": 1, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),

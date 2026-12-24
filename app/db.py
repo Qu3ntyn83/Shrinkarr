@@ -42,6 +42,10 @@ DEFAULTS = {
     "upgrade_max_gb": 10.0,
     "upgrade_ep_min_gb": 0.5,       # je Folge
     "upgrade_ep_max_gb": 3.0,
+    # Codec-Ersatz: vorhandene AV1-Dateien gegen das kleinste H.264/H.265-Release gleicher Auflösung tauschen
+    "recode_enabled": False,
+    "recode_max_gb": 12.0,          # je Film
+    "recode_ep_max_gb": 3.0,        # je Folge
 }
 SECRET = ("radarr_api_key", "sonarr_api_key")
 

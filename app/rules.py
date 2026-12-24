@@ -180,15 +180,10 @@ def choose(releases, ctx, cfg):
     return (ok[0] if ok else None), why
 
 
-def choose_upgrade(releases, ctx, cfg):
-    """Aufwerten: kleinstes Release in der Zielauflösung innerhalb des gewählten Größenbereichs.
-
-    ctx zusätzlich: episodes (Anzahl Folgen, 1 bei Filmen). Der Größenbereich gilt je Film bzw. je Folge.
-    """
-    n = max(int(ctx.get("episodes") or 1), 1)
-    key = "upgrade_ep" if ctx.get("season") is not None else "upgrade"
-    lo, hi = cfg[key + "_min_gb"] * n * 1024 ** 3, cfg[key + "_max_gb"] * n * 1024 ** 3
-    target = cfg["upgrade_target"]
+def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=False):
+    """Kleinstes Release in der Zielauflösung zwischen lo und hi Byte. Gemeinsame Basis für Aufwerten und Codec-Ersatz."""
+    if no_av1:
+        cfg = dict(cfg, allow_av1=False)
     ok, why = [], []
     for r in releases:
         title = r.get("title") or "?"
@@ -197,8 +192,7 @@ def choose_upgrade(releases, ctx, cfg):
         checks = [
             (ctx.get("season") is None or (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]),
              "kein Staffelpaket dieser Staffel"),
-            (q["resolution"] and res_bucket(q["resolution"]) == target, f"nicht die Zielauflösung ({q['name']})"),
-            (source_rank(q["source"]) >= 2, f"Quelle unter WEB-DL ({q['name']})"),
+            *quality_checks(q),
             (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
             (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
             *compat_checks(title, ctx, cfg, target),
@@ -220,6 +214,31 @@ def choose_upgrade(releases, ctx, cfg):
             ok.append(r)
     ok.sort(key=lambda r: (int(r["size"]), 0 if r.get("protocol") == "usenet" else 1))
     return (ok[0] if ok else None), why
+
+
+def _range(ctx, cfg, prefix):
+    n = max(int(ctx.get("episodes") or 1), 1)
+    key = prefix + ("_ep" if ctx.get("season") is not None else "")
+    return n, key
+
+
+def choose_upgrade(releases, ctx, cfg):
+    """Aufwerten: kleinstes Release in der Zielauflösung innerhalb des gewählten Größenbereichs (je Film bzw. je Folge)."""
+    n, key = _range(ctx, cfg, "upgrade")
+    target = cfg["upgrade_target"]
+    return _choose_in_range(releases, ctx, cfg, target, cfg[key + "_min_gb"] * n * 1024 ** 3,
+                            cfg[key + "_max_gb"] * n * 1024 ** 3, lambda q: [
+        (q["resolution"] and res_bucket(q["resolution"]) == target, f"nicht die Zielauflösung ({q['name']})"),
+        (source_rank(q["source"]) >= 2, f"Quelle unter WEB-DL ({q['name']})")])
+
+
+def choose_recode(releases, ctx, cfg):
+    """Codec-Ersatz: vorhandene AV1-Datei gegen das kleinste H.264/H.265-Release gleicher Auflösung tauschen."""
+    n, key = _range(ctx, cfg, "recode")
+    target = res_bucket(ctx["resolution"])
+    return _choose_in_range(releases, ctx, cfg, target, 0, cfg[key + "_max_gb"] * n * 1024 ** 3, lambda q: [
+        (q["resolution"] and res_bucket(q["resolution"]) == target, f"andere Auflösung ({q['name']})"),
+        (source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})")], no_av1=True)
 
 
 def summarize(why):
