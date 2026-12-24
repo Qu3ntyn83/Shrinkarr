@@ -17,14 +17,14 @@ from tests import mock_arr  # noqa: E402
 PORT = 18999
 MOCK = f"http://127.0.0.1:{PORT}"
 GB = 1024 ** 3
-CFG = dict(db.DEFAULTS)
+CFG = dict(db.DEFAULTS, quality_mode="same_quality")
 
 
 # ---------- Regeln ----------
 
-def r(title, gb, qid=7, res=1080, langs=("German",), **kw):
+def r(title, gb, qid=7, res=1080, langs=("German",), source="bluray", modifier="none", **kw):
     return {"guid": title, "indexerId": 1, "title": title, "size": int(gb * GB),
-            "quality": {"quality": {"id": qid, "name": "Q", "resolution": res}},
+            "quality": {"quality": {"id": qid, "name": "Q", "resolution": res, "source": source, "modifier": modifier}},
             "languages": [{"name": n} for n in langs], "protocol": "usenet", **kw}
 
 
@@ -75,7 +75,7 @@ def test_choose_picks_smallest_valid():
 
 def test_choose_modes_and_torrents():
     cfg = dict(CFG, quality_mode="same_resolution")
-    assert rules.choose([r("web.German.x265", 7, qid=3)], CTX, cfg)[0]
+    assert rules.choose([r("web.German.x265", 7, qid=3, source="tv")], CTX, cfg)[0]
     assert rules.choose([r("720.German.x265", 7, qid=5, res=720)], CTX, cfg)[0] is None
     assert rules.choose([r("t.German.x265", 9, protocol="torrent", seeders=1)], CTX, CFG)[0] is None
     assert rules.choose([r("t.German.x265", 9, protocol="torrent", seeders=9)], CTX, CFG)[0]
@@ -85,6 +85,25 @@ def test_choose_modes_and_torrents():
     assert rules.choose([r("ep.German.x265", 9, fullSeason=False, seasonNumber=1)], season, CFG)[0] is None
     assert rules.choose([r("s2.German.x265", 9, fullSeason=True, seasonNumber=2)], season, CFG)[0] is None
     assert rules.choose([r("s1.German.x265", 9, fullSeason=True, seasonNumber=1)], season, CFG)[0]
+
+
+def test_same_tier_source_rules():
+    cfg = dict(CFG, quality_mode="same_tier")
+    remux = dict(CTX, source="remux", quality_id=30)
+    pick = lambda rel, ctx=remux: rules.choose([rel], ctx, cfg)
+    assert pick(r("enc.German.x264", 9))[0]                                   # Remux -> BluRay-Encode
+    assert pick(r("web.German.x264", 9, qid=3, source="webdl"))[0]             # Remux -> WEB-DL
+    assert pick(r("tv.German.x264", 9, qid=9, source="tv"))[1][0]["reason"].startswith("schlechtere Quelle")
+    assert pick(r("rip.German.x264", 9, qid=15, source="webrip"))[0] is None
+    assert pick(r("720.German.x264", 9, qid=6, res=720))[1][0]["reason"].startswith("andere Auflösung")
+    assert pick(r("unk.German.x264", 9, qid=0, res=0, source="unknown"))[0] is None
+    assert pick(r("disk.German", 9, qid=22, modifier="brdisk"))[0] is None
+    hdtv = dict(CTX, source="tv", quality_id=9)
+    assert pick(r("tv.German.x264", 9, qid=9, source="tv"), hdtv)[0]
+    assert pick(r("rip.German.x264", 9, qid=15, source="webrip"), dict(CTX, source="webrip"))[0]
+    assert rules.source_of({"source": "blurayRaw"}) == "remux" and rules.source_of({"source": "web"}) == "webdl"
+    assert rules.summarize([{"reason": "andere Auflösung (DVD)"}, {"reason": "andere Auflösung (X)"},
+                            {"reason": "abgelehnt: Sample"}]) == "2× andere Auflösung, 1× abgelehnt"
 
 
 # ---------- Ablauf ----------
@@ -121,7 +140,9 @@ def test_dry_run_only_proposes(fresh):
     assert "Vorschläge" in engine.run()
     it = by_title()
     assert it["Dune (2021)"]["state"] == "vorschlag"
-    assert json.loads(it["Dune (2021)"]["cand"])["guid"] == "d1"
+    assert json.loads(it["Dune (2021)"]["cand"])["guid"] == "d4"      # WEB-DL 7 GB schlägt BluRay 9 GB
+    assert json.loads(it["Remux (2015)"]["cand"])["guid"] == "r1"     # HDTV 5 GB fällt als schlechtere Quelle raus
+    assert "schlechtere Quelle" in it["Remux (2015)"]["note"]
     assert it["Blockiert (2020)"]["state"] == "vorschlag"
     assert it["Nur Englisch (2018)"]["state"] == "kein_treffer"
     assert it["Kurzfilm (2019)"]["eligible"] == 0 and it["Kurzfilm (2019)"]["skip_reason"] == "unter Mindestgröße"
@@ -132,14 +153,14 @@ def test_dry_run_only_proposes(fresh):
     assert it["Dark – Staffel 2"]["skip_reason"] == "Staffel unvollständig"
     state = httpx.get(MOCK + "/_state").json()
     assert state["grabs"] == []
-    assert state["searches"] == 4          # Dune, Blockiert, Nur Englisch, Dark S1: keine Suche für Ausgeschlossene
+    assert state["searches"] == 5          # Dune, Blockiert, Nur Englisch, Remux, Dark S1: keine Suche für Ausgeschlossene
     # zweiter Lauf: Abklingzeit, keine neuen Indexer-Suchen
     engine.run()
-    assert httpx.get(MOCK + "/_state").json()["searches"] == 4
+    assert httpx.get(MOCK + "/_state").json()["searches"] == 5
 
 
 def test_auto_replaces_and_verifies(fresh):
-    db.save_settings({"dry_run": False})
+    db.save_settings({"dry_run": False, "quality_mode": "same_quality"})
     assert "3 geladen" in engine.run()
     assert sorted(httpx.get(MOCK + "/_state").json()["grabs"]) == ["b1", "d1", "s1"]
     assert all(i["state"] == "geladen" for i in db.items("state='geladen'")) and len(db.items("state='geladen'")) == 3
@@ -205,3 +226,6 @@ def test_api_masks_keys(fresh):
         assert c.post("/api/test/radarr").json()["ok"] is True
         assert c.get("/api/status").json()["dry_run"] is True
         assert c.get("/").status_code == 200
+        db.upsert_item("radarr", "99", title="X", state="kein_treffer", last_search=time.time())
+        assert c.post("/api/reset?state=kein_treffer").json() == {"reset": 1}
+        assert db.items("ref='99'")[0]["state"] == "neu" and c.post("/api/reset?state=importiert").status_code == 422

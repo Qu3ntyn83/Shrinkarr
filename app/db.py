@@ -22,7 +22,7 @@ DEFAULTS = {
     "max_savings_pct": 90,
     "min_abs_savings_mb": 500,
     "min_size_gb": 3,               # kleinere Filme/Staffeln gar nicht anfassen
-    "quality_mode": "same_quality",  # same_quality | same_resolution
+    "quality_mode": "same_tier",    # same_tier | same_quality | same_resolution
     "language_mode": "german",      # german | keep | any
     "min_seeders": 3,
     "skip_2160": False,
@@ -64,6 +64,9 @@ def init():
         UNIQUE(system, ref));
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts REAL, level TEXT, system TEXT, title TEXT, msg TEXT);
     """)
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
+    if "source" not in cols:            # ab 0.2.0
+        c.execute("ALTER TABLE items ADD COLUMN source TEXT DEFAULT ''")
 
 
 def get(key):

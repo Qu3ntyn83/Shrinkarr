@@ -8,17 +8,19 @@ app = FastAPI()
 S = {}
 
 
-def q(qid, name, res):
-    return {"quality": {"id": qid, "name": name, "resolution": res}, "revision": {"version": 1}}
+def q(qid, name, res, source, modifier="none"):
+    return {"quality": {"id": qid, "name": name, "resolution": res, "source": source, "modifier": modifier},
+            "revision": {"version": 1}}
 
 
-BLURAY, WEBDL = q(7, "Bluray-1080p", 1080), q(3, "WEBDL-1080p", 1080)
+BLURAY, WEBDL = q(7, "Bluray-1080p", 1080, "bluray"), q(3, "WEBDL-1080p", 1080, "webdl")
+REMUX, HDTV = q(30, "Remux-1080p", 1080, "bluray", "remux"), q(9, "HDTV-1080p", 1080, "tv")
 DE, EN = {"id": 4, "name": "German"}, {"id": 1, "name": "English"}
 
 
-def movie(mid, title, year, gb, runtime, codec="x264", tags=(), langs=(DE, EN)):
+def movie(mid, title, year, gb, runtime, codec="x264", tags=(), langs=(DE, EN), quality=None):
     return {"id": mid, "title": title, "year": year, "hasFile": True, "runtime": runtime, "tags": list(tags),
-            "movieFile": {"id": 100 + mid, "size": int(gb * GB), "quality": copy.deepcopy(BLURAY),
+            "movieFile": {"id": 100 + mid, "size": int(gb * GB), "quality": copy.deepcopy(quality or BLURAY),
                           "languages": list(langs),
                           "mediaInfo": {"videoCodec": codec, "runTime": f"{runtime // 60}:{runtime % 60:02d}:00",
                                         "resolution": "1920x1080", "audioLanguages": "ger/eng"}}}
@@ -39,6 +41,7 @@ def reset():
         movie(4, "Nur Englisch", 2018, 25, 110),
         movie(5, "Geschützt", 2017, 35, 130, tags=[9]),
         movie(6, "Schon klein", 2022, 3.2, 240, codec="x265"),
+        movie(7, "Remux", 2015, 28, 120, quality=REMUX),
     ]}
     S["movie_rel"] = {
         1: [rel("d1", "Dune.2021.German.DL.1080p.BluRay.x265-GRP", 9),
@@ -51,6 +54,9 @@ def reset():
                 rejections=("Release in queue is of equal or higher preference",)),
             rel("d8", "Dune.2021.German.DL.1080p.BluRay.x264-MID", 12)],
         3: [rel("b1", "Blockiert.2020.German.DL.1080p.BluRay.x265-GRP", 8)],
+        7: [rel("r1", "Remux.2015.German.DL.1080p.BluRay.x264-GRP", 9, rejections=()),
+            rel("r2", "Remux.2015.German.DL.1080p.HDTV.x264-GRP", 5, quality=HDTV, rejections=()),
+            rel("r3", "Remux.2015.German.DL.1080p.BluRay.REMUX.AVC-GRP", 27, quality=REMUX, rejections=())],
         4: [rel("n1", "Nur.Englisch.2018.1080p.BluRay.x265-GRP", 7, langs=(EN,))],
     }
     eps = [{"id": 500 + i, "seriesId": 10, "seasonNumber": 1, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),

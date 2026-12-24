@@ -1,6 +1,6 @@
 # Shrinkarr
 
-Verkleinert eine von Radarr und Sonarr verwaltete Bibliothek, indem es zu vorhandenen Filmen und Staffeln **kleinere Releases derselben Qualitätsstufe** sucht, lädt und die alte Datei ersetzen lässt. Es wird nichts neu kodiert. Die Arbeit erledigen Radarr, Sonarr und der Download-Client; Shrinkarr entscheidet nur, was sich lohnt.
+Verkleinert eine von Radarr und Sonarr verwaltete Bibliothek, indem es zu vorhandenen Filmen und Staffeln **kleinere Releases gleicher Auflösung und gleichwertiger Quelle** sucht, lädt und die alte Datei ersetzen lässt. Es wird nichts neu kodiert. Die Arbeit erledigen Radarr, Sonarr und der Download-Client; Shrinkarr entscheidet nur, was sich lohnt.
 
 > Arbeitsname. Unter `dan6erbond/shrinkarr` gibt es bereits ein anderes Projekt gleichen Namens (qBittorrent-Aufräumer). Vor einer Veröffentlichung umbenennen.
 
@@ -19,7 +19,7 @@ Serien werden **staffelweise** über Staffelpakete ersetzt, nie über Einzelfolg
 
 | Regel | Standard |
 | --- | --- |
-| Qualitätsstufe | exakt dieselbe wie die vorhandene Datei (z. B. Bluray-1080p) |
+| Qualität | gleiche Auflösung; Quelle BluRay oder WEB-DL, nie schlechter als die Vorlage (Remux → BluRay-Encode ist erlaubt, BluRay → HDTV nicht). Umschaltbar auf „exakt gleiche Stufe“ |
 | Sprache | deutsche Tonspur (Sprache laut Radarr/Sonarr oder `German`/`Deutsch` im Titel); `Subbed`/`OmU` fällt raus |
 | Mindestersparnis | 25 % und 500 MB |
 | Höchstersparnis | 90 % (darunter gilt ein Release als verdächtig klein) |

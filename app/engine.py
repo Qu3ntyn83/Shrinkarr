@@ -43,7 +43,7 @@ def _skip_reason(size, runtime, resolution, tagged, cfg):
 def _store_scan(system, ref, title, size, q, resolution, codec, runtime, tagged, cfg, complete=True):
     reason = _skip_reason(size, runtime, resolution or 480, tagged, cfg) if complete else "Staffel unvollständig"
     db.upsert_item(system, ref, title=title, cur_size=size, quality=q.get("name", ""), quality_id=q.get("id"),
-                   resolution=resolution, codec=codec, runtime_sec=runtime,
+                   resolution=resolution, codec=codec, runtime_sec=runtime, source=q.get("source") or "",
                    floor_size=rules.lowest_floor_bytes(runtime, resolution or 1080, cfg["floors"]) if runtime else 0,
                    kbps=int(size * 8 / runtime / 1000) if runtime else 0,
                    eligible=0 if reason else 1, skip_reason=reason)
@@ -79,7 +79,7 @@ def scan(system, cfg):
                 old = known.get(ref) or {}
                 _store_scan("sonarr", ref, f"{s.get('title', '?')} – Staffel {season['seasonNumber']}",
                             int(st.get("sizeOnDisk") or 0),
-                            {"name": old.get("quality", ""), "id": old.get("quality_id")},
+                            {"name": old.get("quality", ""), "id": old.get("quality_id"), "source": old.get("source", "")},
                             old.get("resolution") or 0, old.get("codec") or "",
                             int(s.get("runtime") or 0) * 60 * n, tag in (s.get("tags") or []), cfg,
                             complete=n >= int(st.get("totalEpisodeCount") or 0))
@@ -107,7 +107,7 @@ def _prepare(item, cfg):
         m = arr.get("radarr", f"/movie/{item['ref']}")
         f = m.get("movieFile") or {}
         ctx = {"cur_size": int(f.get("size") or 0), "quality_id": item["quality_id"],
-               "resolution": item["resolution"], "runtime_sec": item["runtime_sec"],
+               "resolution": item["resolution"], "runtime_sec": item["runtime_sec"], "source": item["source"],
                "langs": _lang_names(f), "files": [f.get("id")], "params": {"movieId": int(item["ref"])}}
         return ctx if f else None
     sid, season, files = _season_files(item)
@@ -123,14 +123,14 @@ def _prepare(item, cfg):
     size = sum(int(f.get("size") or 0) for f in files)
     reason = _skip_reason(size, runtime, resolution, False, cfg)
     db.update_item(item["id"], cur_size=size, quality=q["name"], quality_id=q["id"], resolution=resolution,
-                   codec=rules.codec_of(mi.get("videoCodec")), runtime_sec=runtime,
+                   source=q["source"], codec=rules.codec_of(mi.get("videoCodec")), runtime_sec=runtime,
                    floor_size=rules.lowest_floor_bytes(runtime, resolution, cfg["floors"]) if runtime else 0,
                    kbps=int(size * 8 / runtime / 1000) if runtime else 0,
                    eligible=0 if reason else 1, skip_reason=reason)
     if reason:
         return None
     return {"cur_size": size, "quality_id": q["id"], "resolution": resolution, "runtime_sec": runtime,
-            "langs": _lang_names(ref_file), "season": season, "files": [f["id"] for f in files],
+            "source": q["source"], "langs": _lang_names(ref_file), "season": season, "files": [f["id"] for f in files],
             "params": {"seriesId": sid, "seasonNumber": season}}
 
 
@@ -142,14 +142,15 @@ def search(item, cfg):
         return None, None
     found = arr.releases(item["system"], **ctx["params"])
     best, why = rules.choose(found, ctx, cfg)
-    why.sort(key=lambda w: w["size"])
+    summary = rules.summarize(why)
+    why.sort(key=lambda w: (-w["stage"], -w["size"]))      # Beinahe-Treffer zuerst
     cand = ""
     if best:
         cand = json.dumps({"guid": best["guid"], "indexerId": best["indexerId"], "indexer": best.get("indexer", ""),
                            "title": best["title"], "size": int(best["size"]), "protocol": best.get("protocol", ""),
                            "codec": rules.codec_of(best["title"])})
     db.update_item(item["id"], state="vorschlag" if best else "kein_treffer", cand=cand, last_search=time.time(),
-                   rejected=json.dumps(why[:12]), note=f"{len(found)} Releases geprüft")
+                   rejected=json.dumps(why[:12]), note=f"{len(found)} Releases geprüft" + (f": {summary}" if summary else ""))
     return ctx, best
 
 

@@ -81,7 +81,31 @@ def blocking_rejections(release):
 
 def quality_of(obj):
     q = ((obj or {}).get("quality") or {}).get("quality") or {}
-    return {"id": q.get("id"), "name": q.get("name") or "?", "resolution": int(q.get("resolution") or 0)}
+    return {"id": q.get("id"), "name": q.get("name") or "?", "resolution": int(q.get("resolution") or 0),
+            "source": source_of(q)}
+
+
+_RANK = {"bluray": 3, "webdl": 2, "web": 2, "webrip": 1, "tv": 0, "television": 0, "dvd": 0}
+
+
+def source_of(q):
+    """Quelle als Kurzform: remux, bluray, webdl, webrip, tv, dvd oder '' (unbrauchbar: Disc-Abbild, Cam, unbekannt)."""
+    src, mod = str(q.get("source") or "").lower(), str(q.get("modifier") or "").lower()
+    if mod == "remux" or src == "blurayraw":           # Sonarr führt Remux als Quelle "blurayRaw"
+        return "remux"
+    if mod in ("brdisk", "rawhd", "screener", "regional") or src == "televisionraw":
+        return ""
+    return {"web": "webdl"}.get(src, src) if src in _RANK else ""
+
+
+def source_rank(source):
+    return 3 if source == "remux" else _RANK.get(source, -1)
+
+
+def source_ok(current, candidate):
+    """Ersatz darf von Remux/BluRay auf BluRay oder WEB-DL gehen, aber nie unter WEB-DL fallen, wenn die Vorlage besser ist."""
+    cand = source_rank(candidate)
+    return cand >= 0 and cand >= min(max(source_rank(current), 0), 2)
 
 
 def parse_runtime(text):
@@ -99,46 +123,52 @@ def parse_runtime(text):
 def choose(releases, ctx, cfg):
     """Bestes Ersatz-Release oder None, dazu je Release der Grund der Ablehnung.
 
-    ctx: cur_size, quality_id, resolution, runtime_sec, langs, season (nur Sonarr)
+    ctx: cur_size, quality_id, resolution, source, runtime_sec, langs, season (nur Sonarr)
+    Die Prüfungen laufen von grob nach fein; "stage" sagt, wie weit ein Release gekommen ist.
     """
     cur = ctx["cur_size"]
     max_size = cur * (1 - cfg["min_savings_pct"] / 100)
     min_size = cur * (1 - cfg["max_savings_pct"] / 100)
+    mode = cfg["quality_mode"]
     ok, why = [], []
     for r in releases:
         title = r.get("title") or "?"
         size = int(r.get("size") or 0)
         q = quality_of(r)
-        reason = None
-        if ctx.get("season") is not None and not (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]):
-            reason = "kein Staffelpaket dieser Staffel"
-        elif r.get("downloadAllowed") is False:
-            reason = "Download nicht erlaubt"
-        elif cfg["quality_mode"] == "same_quality" and q["id"] != ctx["quality_id"]:
-            reason = f"andere Qualitätsstufe ({q['name']})"
-        elif cfg["quality_mode"] != "same_quality" and res_bucket(q["resolution"]) != res_bucket(ctx["resolution"]):
-            reason = f"andere Auflösung ({q['name']})"
-        elif not language_ok(r, cfg["language_mode"], ctx.get("langs") or ()):
-            reason = "Sprache passt nicht"
-        elif size <= 0:
-            reason = "Größe unbekannt"
-        elif size > max_size:
-            reason = "spart zu wenig"
-        elif cur - size < cfg["min_abs_savings_mb"] * 1024 * 1024:
-            reason = "spart absolut zu wenig"
-        elif size < min_size:
-            reason = "verdächtig klein"
-        elif size < floor_bytes(ctx["runtime_sec"], ctx["resolution"], codec_of(title), cfg.get("floors")):
-            reason = f"unter Mindestbitrate ({codec_of(title)})"
-        elif r.get("protocol") == "torrent" and int(r.get("seeders") or 0) < cfg["min_seeders"]:
-            reason = "zu wenige Seeder"
-        else:
+        same_res = q["resolution"] and res_bucket(q["resolution"]) == res_bucket(ctx["resolution"])
+        checks = [
+            (ctx.get("season") is None or (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]),
+             "kein Staffelpaket dieser Staffel"),
+            (mode != "same_quality" or q["id"] == ctx["quality_id"], f"andere Qualitätsstufe ({q['name']})"),
+            (mode == "same_quality" or same_res, f"andere Auflösung ({q['name']})"),
+            (mode != "same_tier" or source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})"),
+            (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
+            (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
+            (size > 0, "Größe unbekannt"),
+            (size <= max_size, "spart zu wenig"),
+            (cur - size >= cfg["min_abs_savings_mb"] * 1024 * 1024, "spart absolut zu wenig"),
+            (size >= min_size, "verdächtig klein"),
+            (size >= floor_bytes(ctx["runtime_sec"], ctx["resolution"], codec_of(title), cfg.get("floors")),
+             f"unter Mindestbitrate ({codec_of(title)})"),
+            (r.get("protocol") != "torrent" or int(r.get("seeders") or 0) >= cfg["min_seeders"], "zu wenige Seeder"),
+        ]
+        stage, reason = next(((i, text) for i, (passed, text) in enumerate(checks) if not passed), (len(checks), None))
+        if reason is None:
             blocked = blocking_rejections(r)
             if blocked:
                 reason = "abgelehnt: " + blocked[0]
         if reason:
-            why.append({"title": title, "size": size, "reason": reason})
+            why.append({"title": title, "size": size, "reason": reason, "stage": stage})
         else:
             ok.append(r)
     ok.sort(key=lambda r: (int(r["size"]), 0 if r.get("protocol") == "usenet" else 1))
     return (ok[0] if ok else None), why
+
+
+def summarize(why):
+    """'12× Sprache passt nicht, 9× andere Auflösung': Klammerzusätze zusammengefasst, häufigste zuerst."""
+    counts = {}
+    for w in why:
+        key = w["reason"].split(" (")[0].split(":")[0]
+        counts[key] = counts.get(key, 0) + 1
+    return ", ".join(f"{n}× {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
