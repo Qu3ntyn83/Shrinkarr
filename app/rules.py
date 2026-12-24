@@ -120,6 +120,20 @@ def parse_runtime(text):
     return int(sec)
 
 
+_HDR = re.compile(r"(?<![a-z0-9])(hdr(10)?(\+|plus)?|dv|dovi|dolby[ ._-]?vision|hlg)(?![a-z0-9])", re.I)
+_BAD_AUDIO = re.compile(r"(?<![a-z0-9])((ac3|dts|aac|eac3)?(md|ld)|(mic|line)[ ._-]?dubbed)(?![a-z0-9])", re.I)
+
+
+def compat_checks(title, ctx, cfg, target_bucket):
+    """Prüfungen, die nichts mit Größe zu tun haben, aber die Wiedergabe verschlechtern können."""
+    return [
+        (cfg["allow_av1"] or codec_of(title) != "av1", "AV1 nicht erlaubt"),
+        (not cfg["hdr_guard"] or ctx.get("hdr") or target_bucket == "2160" or not _HDR.search(title),
+         "HDR-Release für SDR-Vorlage"),
+        (not _BAD_AUDIO.search(title), "Ton aus Mitschnitt (MD/LD)"),
+    ]
+
+
 def choose(releases, ctx, cfg):
     """Bestes Ersatz-Release oder None, dazu je Release der Grund der Ablehnung.
 
@@ -144,6 +158,7 @@ def choose(releases, ctx, cfg):
             (mode != "same_tier" or source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})"),
             (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
             (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
+            *compat_checks(title, ctx, cfg, res_bucket(ctx["resolution"])),
             (size > 0, "Größe unbekannt"),
             (size <= max_size, "spart zu wenig"),
             (cur - size >= cfg["min_abs_savings_mb"] * 1024 * 1024, "spart absolut zu wenig"),
@@ -186,6 +201,7 @@ def choose_upgrade(releases, ctx, cfg):
             (source_rank(q["source"]) >= 2, f"Quelle unter WEB-DL ({q['name']})"),
             (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
             (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
+            *compat_checks(title, ctx, cfg, target),
             (size > 0, "Größe unbekannt"),
             (size <= hi, "über dem Größenbereich"),
             (size >= lo, "unter dem Größenbereich"),

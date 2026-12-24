@@ -106,6 +106,22 @@ def test_same_tier_source_rules():
                             {"reason": "abgelehnt: Sample"}]) == "2× andere Auflösung, 1× abgelehnt"
 
 
+def test_compat_guards():
+    pick = lambda title, ctx=CTX, **cfg: rules.choose([r(title, 9)], ctx, dict(CFG, **cfg))
+    assert pick("F.German.DL.1080p.BluRay.AV1-G")[1][0]["reason"] == "AV1 nicht erlaubt"
+    assert pick("F.German.DL.1080p.BluRay.AV1-G", allow_av1=True)[0]
+    assert pick("F.German.DL.1080p.HDR.UHD.BDRip.x265-G")[1][0]["reason"] == "HDR-Release für SDR-Vorlage"
+    assert pick("F.German.DL.DV.1080p.x265-G")[0] is None and pick("F.German.Dolby.Vision.1080p.x265-G")[0] is None
+    assert pick("F.German.DL.1080p.HDR.x265-G", dict(CTX, hdr=True))[0]
+    assert pick("F.German.DL.1080p.HDR.x265-G", hdr_guard=False)[0]
+    assert pick("F.German.AC3MD.1080p.x265-G")[1][0]["reason"].startswith("Ton aus Mitschnitt")
+    assert pick("F.German.LD.1080p.x265-G")[0] is None and pick("F.German.Line.Dubbed.1080p.x265-G")[0] is None
+    assert pick("F.German.AC3D.DL.1080p.x265-G")[0] and pick("Old.Dvd.Hdready.German.1080p.x265-G")[0]
+    from app.engine import _resolution
+    assert _resolution(480, "1920x1080") == 1080 and _resolution(1080, "1920x800") == 1080
+    assert _resolution(1080, "1440x1080") == 1080 and _resolution(720, "") == 720 and _resolution(0, "3840x1600") == 2160
+
+
 # ---------- Ablauf ----------
 
 @pytest.fixture(scope="module", autouse=True)

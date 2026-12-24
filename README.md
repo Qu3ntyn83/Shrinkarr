@@ -24,6 +24,7 @@ Serien werden **staffelweise** über Staffelpakete ersetzt, nie über Einzelfolg
 | Mindestersparnis | 25 % und 500 MB |
 | Höchstersparnis | 90 % (darunter gilt ein Release als verdächtig klein) |
 | Mindestbitrate | je Auflösung und Codec, Tabelle in den Einstellungen (1080p: H.264 4500, H.265 2500, AV1 2000 kbit/s) |
+| Wiedergabe | kein AV1 (abschaltbar), kein HDR/Dolby Vision für SDR-Vorlagen, kein Ton aus Mitschnitten (MD/LD) |
 | Torrents | mindestens 3 Seeder |
 | Ablehnungen von Radarr/Sonarr | übergangen wird nur „ist kein Upgrade“; Blocklist, Warteschlange, Indexer-Regeln usw. gelten weiter |
 

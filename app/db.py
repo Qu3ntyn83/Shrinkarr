@@ -26,6 +26,8 @@ DEFAULTS = {
     "language_mode": "german",      # german | keep | any
     "min_seeders": 3,
     "skip_2160": False,
+    "allow_av1": False,             # AV1 können viele Abspielgeräte nicht direkt wiedergeben
+    "hdr_guard": True,              # kein HDR-/Dolby-Vision-Release, wenn die vorhandene Datei SDR ist
     "exclude_tag": "no-shrink",
     "cooldown_days": 30,            # so lange nach "kein Treffer" nicht erneut suchen
     "require_recycle_bin": True,

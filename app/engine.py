@@ -17,13 +17,18 @@ GB = 1024 ** 3
 # ---------- Bibliothek einlesen ----------
 
 def _resolution(quality_res, media_res):
-    if quality_res:
-        return int(quality_res)
+    """Tatsächliche Auflösung aus mediaInfo ('1920x800'); die Qualitätsstufe nur als Ersatz, weil sie aus dem
+    Dateinamen stammt und danebenliegen kann."""
     try:
-        width = int(str(media_res).lower().split("x")[0])
-    except (ValueError, IndexError):
-        return 0
-    return 2160 if width >= 3000 else 1080 if width >= 1700 else 720 if width >= 1100 else 480
+        w, h = (int(x) for x in str(media_res).lower().split("x")[:2])
+    except ValueError:
+        return int(quality_res or 0)
+    return 2160 if w >= 3000 or h >= 2000 else 1080 if w >= 1700 or h >= 1000 else 720 if w >= 1100 or h >= 700 else 480
+
+
+def _is_hdr(file):
+    mi = file.get("mediaInfo") or {}
+    return bool(mi.get("videoDynamicRange") or mi.get("videoDynamicRangeType"))
 
 
 def _classify(size, runtime, resolution, tagged, cfg, complete=True):
@@ -64,7 +69,7 @@ def _season_info(files, fallback_runtime):
     mi = ref_file.get("mediaInfo") or {}
     runtimes = [rules.parse_runtime((f.get("mediaInfo") or {}).get("runTime")) for f in files]
     return {"q": q, "resolution": _resolution(q["resolution"], mi.get("resolution")),
-            "codec": rules.codec_of(mi.get("videoCodec")),
+            "codec": rules.codec_of(mi.get("videoCodec")), "hdr": _is_hdr(ref_file),
             "runtime": sum(runtimes) if all(runtimes) else fallback_runtime,
             "size": sum(int(f.get("size") or 0) for f in files), "langs": _lang_names(ref_file)}
 
@@ -145,7 +150,7 @@ def _prepare(item, cfg):
         f = m.get("movieFile") or {}
         ctx = {"cur_size": int(f.get("size") or 0), "quality_id": item["quality_id"], "kind": item["kind"],
                "resolution": item["resolution"], "runtime_sec": item["runtime_sec"], "source": item["source"],
-               "langs": _lang_names(f), "files": [f.get("id")], "episodes": 1,
+               "langs": _lang_names(f), "files": [f.get("id")], "episodes": 1, "hdr": _is_hdr(f),
                "params": {"movieId": int(item["ref"])}}
         return ctx if f and item["eligible"] else None
     sid, season, files = _season_files(item)
@@ -162,7 +167,7 @@ def _prepare(item, cfg):
     if reason:
         return None
     return {"cur_size": size, "quality_id": q["id"], "resolution": info["resolution"], "runtime_sec": runtime,
-            "source": q["source"], "kind": kind, "langs": info["langs"], "season": season, "episodes": len(files),
+            "source": q["source"], "kind": kind, "hdr": info["hdr"], "langs": info["langs"], "season": season, "episodes": len(files),
             "files": [f["id"] for f in files], "params": {"seriesId": sid, "seasonNumber": season}}
 
 

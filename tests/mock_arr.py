@@ -24,7 +24,8 @@ def movie(mid, title, year, gb, runtime, codec="x264", tags=(), langs=(DE, EN), 
             "movieFile": {"id": 100 + mid, "size": int(gb * GB), "quality": copy.deepcopy(quality or BLURAY),
                           "languages": list(langs),
                           "mediaInfo": {"videoCodec": codec, "runTime": f"{runtime // 60}:{runtime % 60:02d}:00",
-                                        "resolution": "1920x1080", "audioLanguages": "ger/eng"}}}
+                                        "resolution": "720x576" if (quality or BLURAY)["quality"]["resolution"] < 700 else "1920x1080",
+                                        "audioLanguages": "ger/eng"}}}
 
 
 def rel(guid, title, gb, quality=BLURAY, langs=(DE,), rejections=("Existing file meets cutoff: Bluray-1080p",), **kw):
@@ -173,7 +174,7 @@ def _import(system, rec):
         m = S["movies"][rec["movieId"]]
         m["movieFile"] = {**m["movieFile"], "id": S["next_file"], "size": r["size"],
                           "quality": copy.deepcopy(r["quality"]),
-                          "mediaInfo": {**m["movieFile"]["mediaInfo"], "videoCodec": codec,
+                          "mediaInfo": {**m["movieFile"]["mediaInfo"], "videoCodec": codec, "resolution": "1920x1080",
                                         "audioLanguages": S.get("new_audio", "ger/eng")}}
     else:
         old = [f for f in S["epfiles"] if f["seasonNumber"] == rec["seasonNumber"]]
