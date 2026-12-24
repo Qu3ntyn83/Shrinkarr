@@ -5,9 +5,10 @@ Liest /tmp/verwaist.tsv (aus dem Prüfbericht) und fragt Sonarr. Ohne LOS=ja wir
   SK=... SERIE="Outlander" python3 tools/aufraeumen.py                 eine Serie im Detail
   sudo SK=... SERIE="Outlander" LOS=ja python3 tools/aufraeumen.py     diese Serie verschieben
   SK=... SERIE="Outlander" REPARIEREN=ja python3 tools/aufraeumen.py  Samples aus Sonarr entfernen, Serie neu einlesen
+  SK=... ALLE=ja REPARIEREN=ja python3 tools/aufraeumen.py            dasselbe für alle Serien, mit Kontrolle danach
 Ziel ist /opt/mediarr/serien/!Aufraeumen!/, nicht Sonarrs Papierkorb. Serien mit abweichender Zählung bleiben außen vor.
 """
-import collections, json, os, re, sys, unicodedata, urllib.request
+import collections, json, os, re, sys, time, unicodedata, urllib.request
 G = 1024 ** 3
 BASE, DEST = "/opt/mediarr/serien", "/opt/mediarr/serien/!Aufraeumen!"
 ONLY, GO = os.environ.get("SERIE", ""), os.environ.get("LOS") == "ja"
@@ -22,7 +23,7 @@ series = {nf("/".join(s["path"].rstrip("/").split("/")[-2:])): s for s in api("/
 rows = [l.rstrip("\n").split("\t") for l in open("/tmp/verwaist.tsv")]
 rows = [(int(s), p) for label, s, p in rows if label.startswith("Serie: zusätzliche")]
 pat = [re.compile(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})"), re.compile(r"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")]
-info, dup, suspect = {}, collections.defaultdict(list), set()
+info, dup, suspect, managed = {}, collections.defaultdict(list), set(), 0
 for size, p in rows:
     rel = nf(p[len(BASE) + 1:]); key = "/".join(rel.split("/")[:2]); s = series.get(key)
     m = next((x.search(os.path.basename(rel)) for x in pat if x.search(os.path.basename(rel))), None)
@@ -33,7 +34,11 @@ for size, p in rows:
                          for e in api(f"/episode?seriesId={s['id']}")}
     k = (int(m.group(1)), int(m.group(2)))
     if k not in info[s["id"]]: suspect.add(key)          # Zählung passt nicht zu Sonarr
-    elif info[s["id"]][k]: dup[key].append((size, p, info[s["id"]][k]))
+    elif info[s["id"]][k]:
+        t = info[s["id"]][k]
+        # Bericht kann älter sein als der Sonarr-Stand: was Sonarr inzwischen selbst verwaltet, ist kein Altbestand
+        if nf(os.path.join(BASE, key, t.get("relativePath") or "")) == nf(p): managed += 1
+        else: dup[key].append((size, p, t, k))
 GER = re.compile(r"(?<![a-z])(german|deutsch|ger)(?![a-z])", re.I)
 def keep(p, t):
     """Altdatei ist laut Name deutsch, die verwaltete hat laut Sonarr keine deutsche Tonspur: nicht wegräumen."""
@@ -43,28 +48,31 @@ def keep(p, t):
 def sample(size, t):
     """Sonarr verwaltet für die Folge nur das Sample; die 'verwaiste' Datei ist die echte Folge."""
     return "sample" in (t.get("relativePath") or "").lower() or (t.get("size", 0) < 200 * 1024 ** 2 and size > 3 * t.get("size", 0))
-FIX = os.environ.get("REPARIEREN") == "ja"
+FIX, ALL = os.environ.get("REPARIEREN") == "ja", os.environ.get("ALLE") == "ja"
+pending = []
 moved = same = total = kept = samples = 0
 log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
 for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
     if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
-    items = dup[key]; ident = sum(1 for s, _, t in items if t.get("size") == s)
-    german = sum(1 for _, p, t in items if keep(p, t))
-    smp = [(s, p, t) for s, p, t in items if sample(s, t)]
-    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, {ident:3d} bytegleich, {german:3d} deutsch statt "
+    items = dup[key]; ident = sum(1 for s, _, t, _ in items if t.get("size") == s)
+    german = sum(1 for _, p, t, _ in items if keep(p, t))
+    smp = [x for x in items if sample(x[0], x[2])]
+    print(f"{sum(x[0] for x in items) / G:6.1f} GB {len(items):4d} Dateien, {ident:3d} bytegleich, {german:3d} deutsch statt "
           f"fremdsprachig, {len(smp):3d} ECHTE FOLGE (verwaltet ist nur das Sample)  {key}")
-    if FIX and ONLY and smp:
+    if FIX and (ONLY or ALL) and smp:
         sid = series[key]["id"]
         # gelöscht wird nur, was auch dem Namen nach ein Sample ist; reine Größenfunde bleiben zur Ansicht stehen
         named = [x for x in smp if "sample" in (x[2].get("relativePath") or "").lower()]
         if len(named) < len(smp):
             print(f"   {len(smp) - len(named)} auffällig kleine verwaltete Dateien ohne 'sample' im Namen bleiben unangetastet")
         smp = named
-        for fid in sorted({t["id"] for _, _, t in smp}):
-            api(f"/episodefile/{fid}", "DELETE")          # Sample wandert in Sonarrs Papierkorb
-        api("/command", "POST", {"name": "RescanSeries", "seriesId": sid})
-        print(f"   {len(smp)} Samples aus Sonarr entfernt, Neueinlesen der Serie angestoßen")
-    for size, p, t in items:
+        if smp:
+            for fid in sorted({x[2]["id"] for x in smp}):
+                api(f"/episodefile/{fid}", "DELETE")          # Sample wandert in Sonarrs Papierkorb
+            cmd = api("/command", "POST", {"name": "RescanSeries", "seriesId": sid}) or {}
+            pending.append((key, sid, cmd.get("id"), {x[3] for x in smp}))
+            print(f"   {len(smp)} Samples aus Sonarr entfernt, Neueinlesen der Serie angestoßen")
+    for size, p, t, _ in items:
         total += size; same += t.get("size") == size
         if sample(size, t):
             samples += 1
@@ -83,8 +91,27 @@ for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
             target = os.path.join(DEST, p[len(BASE) + 1:])
             os.makedirs(os.path.dirname(target), exist_ok=True)
             os.rename(p, target); log.write(f"{p}\t{target}\n"); moved += 1
+if pending:
+    # warten, bis Sonarr alle Serien neu eingelesen hat, dann je betroffener Folge prüfen, was jetzt verwaltet wird
+    end = time.time() + 1800
+    for key, sid, cid, eps in pending:
+        while cid and time.time() < end and (api(f"/command/{cid}") or {}).get("status") not in ("completed", "failed", "aborted"):
+            time.sleep(3)
+    print("\nKontrolle nach dem Neueinlesen:")
+    bad = 0
+    for key, sid, cid, eps in pending:
+        files = {f["id"]: f for f in api(f"/episodefile?seriesId={sid}")}
+        now = {(e["seasonNumber"], e["episodeNumber"]): files.get(e.get("episodeFileId")) for e in api(f"/episode?seriesId={sid}")}
+        miss = sorted(k for k in eps if not now.get(k))
+        still = sorted(k for k in eps if now.get(k) and "sample" in (now[k].get("relativePath") or "").lower())
+        bad += len(miss) + len(still)
+        print(f"  {'OK    ' if not miss and not still else 'PRÜFEN'} {len(eps) - len(miss) - len(still):3d}/{len(eps):3d} Folgen zugeordnet  {key}")
+        for label, ks in (("ohne Datei", miss), ("weiter Sample", still)):
+            if ks: print(f"         {label}: " + " ".join("S%02dE%02d" % k for k in ks))
+    print(f"Ergebnis: {bad} Folgen brauchen einen Blick." if bad else "Ergebnis: alle betroffenen Folgen haben jetzt eine echte Datei.")
 print(f"\nAusgelassen wegen abweichender Zählung: {len(suspect & set(dup))} Serien")
 print(f"Summe: {total / G:.0f} GB, davon bytegleiche Dateien: {same}")
+print(f"Laut Bericht verwaist, von Sonarr inzwischen selbst verwaltet (übersprungen): {managed} Dateien")
 print(f"Nicht angefasst, weil echte Folge und Sonarr nur das Sample verwaltet: {samples} Dateien")
 print(f"Nicht angefasst, weil deutsch und die verwaltete Datei nicht: {kept} Dateien (gehören importiert statt weggeräumt)")
 print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
