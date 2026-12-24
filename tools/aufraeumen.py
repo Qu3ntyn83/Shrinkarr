@@ -30,14 +30,28 @@ for size, p in rows:
     k = (int(m.group(1)), int(m.group(2)))
     if k not in info[s["id"]]: suspect.add(key)          # Zählung passt nicht zu Sonarr
     elif info[s["id"]][k]: dup[key].append((size, p, info[s["id"]][k]))
-moved = same = total = 0
+GER = re.compile(r"(?<![a-z])(german|deutsch|ger)(?![a-z])", re.I)
+def keep(p, t):
+    """Altdatei ist laut Name deutsch, die verwaltete hat laut Sonarr keine deutsche Tonspur: nicht wegräumen."""
+    audio = ((t.get("mediaInfo") or {}).get("audioLanguages") or "").lower()
+    return bool(GER.search(os.path.basename(p)) or GER.search(os.path.basename(os.path.dirname(p)))) \
+        and bool(audio) and not re.search(r"ger|deu", audio)
+moved = same = total = kept = 0
 log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
 for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
     if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
     items = dup[key]; ident = sum(1 for s, _, t in items if t.get("size") == s)
-    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, davon {ident:4d} bytegleich mit der verwalteten  {key}")
+    german = sum(1 for _, p, t in items if keep(p, t))
+    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, {ident:3d} bytegleich, "
+          f"{german:3d} DEUTSCH statt verwalteter fremdsprachiger  {key}")
     for size, p, t in items:
         total += size; same += t.get("size") == size
+        if keep(p, t):
+            kept += 1
+            if ONLY and not GO:
+                print(f"  BEHALTEN (deutsch) {size / G:5.1f} GB  {os.path.basename(p)}\n        verwaltet: "
+                      f"{(t.get('mediaInfo') or {}).get('audioLanguages')}  {t.get('relativePath')}")
+            continue
         if ONLY and not GO:
             print(f"     {size / G:5.1f} GB  {p[len(BASE) + 1 + len(key) + 1:]}\n        verwaltet: {t.get('size', 0) / G:5.1f} GB  {t.get('relativePath')}")
         if GO and os.path.isfile(p):
@@ -46,4 +60,5 @@ for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
             os.rename(p, target); log.write(f"{p}\t{target}\n"); moved += 1
 print(f"\nAusgelassen wegen abweichender Zählung: {len(suspect & set(dup))} Serien")
 print(f"Summe: {total / G:.0f} GB, davon bytegleiche Dateien: {same}")
+print(f"Nicht angefasst, weil deutsch und die verwaltete Datei nicht: {kept} Dateien (gehören importiert statt weggeräumt)")
 print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
