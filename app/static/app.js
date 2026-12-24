@@ -91,6 +91,16 @@ function caliper(it) {
   return wrap;
 }
 
+const LANG = { German: "DE", English: "EN", French: "FR", Spanish: "ES", Italian: "IT", Japanese: "JA", Korean: "KO", Dutch: "NL",
+  Swedish: "SV", Danish: "DA", Norwegian: "NO", Polish: "PL", Russian: "RU", Turkish: "TR", Portuguese: "PT", Chinese: "ZH" };
+function langLabel(it) {
+  if (!it.langs) return "";
+  const codes = it.langs.split(",").map(l => LANG[l] || l.slice(0, 3).toUpperCase()).join("+");
+  if (it.system !== "sonarr") return "Ton " + codes;
+  if (it.foreign_n && it.foreign_n < it.episodes) return `Ton über alle Folgen ${codes}, ${it.foreign_n} Folge${it.foreign_n > 1 ? "n" : ""} davon ohne DE`;
+  return "Ton " + codes;
+}
+
 function row(it) {
   const li = el("li", "row");
   const head = el("div");
@@ -98,9 +108,9 @@ function row(it) {
   const meta = el("div", "meta");
   meta.append(el("span", "st " + it.state, STATE[it.state] || it.state));
   if (it.kind !== "shrink") meta.append(el("span", "st up", { recode: "AV1 ersetzen", german: "Deutsch nachziehen" }[it.kind] || "aufwerten"));
-  else if (it.foreign_n) meta.append(el("span", "st", "ohne Deutsch"));
-  meta.append([it.system === "radarr" ? "Film" : "Staffel", it.langs ? it.langs.split(",").map(l => l.slice(0, 2).toUpperCase()).join("+") : "",
-    it.system === "sonarr" && it.foreign_n ? `${it.foreign_n} von ${it.episodes} Folgen ohne Deutsch` : "", it.quality, it.resolution ? (it.resolution < 700 ? "SD" : it.resolution + "p") + " gemessen" : "", it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
+  else if (it.foreign_n) meta.append(el("span", "st", it.system === "sonarr" && it.foreign_n < it.episodes
+    ? `${it.foreign_n} von ${it.episodes} Folgen ohne DE` : "ohne DE"));
+  meta.append([it.system === "radarr" ? "Film" : "Staffel", langLabel(it), it.quality, it.resolution ? (it.resolution < 700 ? "SD" : it.resolution + "p") + " gemessen" : "", it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
     .filter(Boolean).join(" · "));
   head.append(meta);
   const note = it.cand && it.state === "vorschlag" ? `${it.cand.title} (${it.cand.indexer || it.cand.protocol})`
