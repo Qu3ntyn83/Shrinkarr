@@ -50,7 +50,7 @@ def _classify(size, runtime, resolution, tagged, cfg, complete=True, codec=""):
         return "shrink", "4K ausgenommen"
     if size < cfg["min_size_gb"] * GB:
         return "shrink", "unter Mindestgröße"
-    if size * (1 - cfg["min_savings_pct"] / 100) < rules.lowest_floor_bytes(runtime, resolution, cfg["floors"]):
+    if size * (1 - cfg["min_savings_pct"] / 100) < rules.lowest_floor_bytes(runtime, resolution, cfg["floors"], cfg["allow_av1"]):
         return "shrink", "schon nah an der Mindestbitrate"
     return "shrink", ""
 
@@ -59,7 +59,7 @@ def _store_scan(system, ref, title, size, q, resolution, codec, runtime, tagged,
     kind, reason = _classify(size, runtime, resolution, tagged, cfg, complete, codec)
     db.upsert_item(system, ref, title=title, cur_size=size, quality=q.get("name", ""), quality_id=q.get("id"),
                    resolution=resolution, codec=codec, runtime_sec=runtime, source=q.get("source") or "",
-                   floor_size=rules.lowest_floor_bytes(runtime, resolution or 1080, cfg["floors"]) if runtime else 0,
+                   floor_size=rules.lowest_floor_bytes(runtime, resolution or 1080, cfg["floors"], cfg["allow_av1"]) if runtime else 0,
                    kbps=int(size * 8 / runtime / 1000) if runtime else 0, kind=kind, episodes=episodes,
                    eligible=0 if reason else 1, skip_reason=reason)
 
@@ -164,7 +164,7 @@ def _prepare(item, cfg):
     kind, reason = _classify(size, runtime, info["resolution"], False, cfg, codec=info["codec"])
     db.update_item(item["id"], cur_size=size, quality=q["name"], quality_id=q["id"], resolution=info["resolution"],
                    source=q["source"], codec=info["codec"], runtime_sec=runtime, kind=kind, episodes=len(files),
-                   floor_size=rules.lowest_floor_bytes(runtime, info["resolution"] or 1080, cfg["floors"]) if runtime else 0,
+                   floor_size=rules.lowest_floor_bytes(runtime, info["resolution"] or 1080, cfg["floors"], cfg["allow_av1"]) if runtime else 0,
                    kbps=int(size * 8 / runtime / 1000) if runtime else 0,
                    eligible=0 if reason else 1, skip_reason=reason)
     if reason:
@@ -349,7 +349,7 @@ def track_all(cfg):
 # ---------- Lauf ----------
 
 def candidates(cfg, limit):
-    """Offene Vorschläge zuerst (nur außerhalb des Testlaufs). Verkleinern nach größtem Abstand zur Mindestbitrate,
+    """Offene Vorschläge zuerst (nur außerhalb des Testlaufs). Verkleinern nach größter möglicher Ersparnis in GB,
     Aufwerten und AV1-Ersatz nach niedrigster Auflösung; sind sie an, bekommen sie zusammen die Hälfte der Suchen."""
     cutoff = time.time() - cfg["cooldown_days"] * 86400
     states = "state='neu'" if cfg["dry_run"] else "state IN ('neu','vorschlag')"
@@ -357,7 +357,7 @@ def candidates(cfg, limit):
     special = [k for k in ("upgrade", "recode") if cfg[k + "_enabled"]]
     ups = db.items(where % ",".join("?" * len(special)), (*special, cutoff),
                    "state='vorschlag' DESC, kind, resolution, cur_size LIMIT %d" % (int(limit) // 2)) if special else []
-    shr = db.items(where % "?", ("shrink", cutoff), "state='vorschlag' DESC, CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC "
+    shr = db.items(where % "?", ("shrink", cutoff), "state='vorschlag' DESC, cur_size - floor_size DESC "
                    "LIMIT %d" % (int(limit) - len(ups)))
     out = []                                    # abwechselnd, damit die Download-Grenze keine Art aushungert
     for i in range(max(len(ups), len(shr))):

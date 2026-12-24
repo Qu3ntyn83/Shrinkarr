@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, db, engine
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
@@ -109,7 +109,7 @@ def status():
             "configured": {s: arr.enabled(s) for s in ("radarr", "sonarr")}}
 
 
-SORTS = {"potenzial": "CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC", "groesse": "cur_size DESC",
+SORTS = {"potenzial": "cur_size - floor_size DESC", "groesse": "cur_size DESC",
          "groesse_auf": "cur_size ASC", "bitrate": "kbps DESC", "titel": "title COLLATE NOCASE", "neu": "updated DESC"}
 
 

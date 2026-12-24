@@ -97,7 +97,7 @@ function row(it) {
   const meta = el("div", "meta");
   meta.append(el("span", "st " + it.state, STATE[it.state] || it.state));
   if (it.kind !== "shrink") meta.append(el("span", "st up", it.kind === "recode" ? "AV1 ersetzen" : "aufwerten"));
-  meta.append([it.system === "radarr" ? "Film" : "Staffel", it.quality, it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
+  meta.append([it.system === "radarr" ? "Film" : "Staffel", it.quality, it.resolution ? (it.resolution < 700 ? "SD" : it.resolution + "p") + " gemessen" : "", it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
     .filter(Boolean).join(" · "));
   head.append(meta);
   const note = it.cand && it.state === "vorschlag" ? `${it.cand.title} (${it.cand.indexer || it.cand.protocol})`

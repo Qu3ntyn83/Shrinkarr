@@ -49,6 +49,17 @@ def test_german_detection():
     assert not rules.has_german({"title": "The.Germans.Burger.2020.1080p", "languages": []})
 
 
+def test_keep_languages_understands_dl():
+    cur = ("German", "English")
+    assert rules.language_ok({"title": "F.German.DL.1080p", "languages": [{"name": "German"}]}, "keep", cur)
+    assert rules.language_ok({"title": "F.1080p", "languages": [{"name": "German"}, {"name": "English"}]}, "keep", cur)
+    assert not rules.language_ok({"title": "F.German.AC3.1080p", "languages": [{"name": "German"}]}, "keep", cur)
+    assert not rules.language_ok({"title": "F.DL.1080p", "languages": [{"name": "English"}]}, "keep", cur)
+    assert not rules.language_ok({"title": "F.MULTi.1080p", "languages": [{"name": "French"}]}, "keep", cur)
+    assert rules.language_ok({"title": "F.German.1080p", "languages": []}, "keep", ("German",))
+    assert rules.lowest_floor_bytes(6000, 1080, None, av1=False) == rules.floor_bytes(6000, 1080, "h265")
+
+
 def test_rejections():
     assert rules.blocking_rejections({"rejections": ["Existing file meets cutoff: Bluray-1080p"]}) == []
     assert rules.blocking_rejections({"rejections": [{"reason": "Not an upgrade for existing movie file"}]}) == []
@@ -197,13 +208,14 @@ def test_auto_replaces_and_verifies(fresh):
     b = by_title()["Blockiert (2020)"]
     assert b["state"] == "importiert" and b["forced"] == 1 and b["saved"] == 22 * GB
     # ersetzte Titel werden nicht erneut angefasst
+    engine.run()        # holt nach, was im ersten Lauf wegen der Download-Grenze nicht mehr gesucht wurde
     before = httpx.get(MOCK + "/_state").json()["searches"]
     engine.run()
     assert httpx.get(MOCK + "/_state").json()["searches"] == before
 
 
 def test_limits_recycle_bin_and_language_check(fresh):
-    db.save_settings({"dry_run": False, "max_grabs": 1})
+    db.save_settings({"dry_run": False, "max_grabs": 1, "sonarr_url": ""})     # nur Filme
     assert "1 geladen" in engine.run()
     assert len(httpx.get(MOCK + "/_state").json()["grabs"]) == 1
     # falsche Tonspur nach dem Import -> Warnung statt Erfolg

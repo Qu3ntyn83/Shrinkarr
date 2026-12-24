@@ -46,8 +46,9 @@ def floor_bytes(runtime_sec, resolution, codec, floors=None):
     return int(runtime_sec * kbps * 1000 / 8)
 
 
-def lowest_floor_bytes(runtime_sec, resolution, floors=None):
-    return min(floor_bytes(runtime_sec, resolution, c, floors) for c in ("h264", "h265", "av1"))
+def lowest_floor_bytes(runtime_sec, resolution, floors=None, av1=True):
+    """Kleinste Datei, die überhaupt in Frage käme; ohne AV1, wenn AV1 nicht als Ersatz erlaubt ist."""
+    return min(floor_bytes(runtime_sec, resolution, c, floors) for c in ("h264", "h265") + (("av1",) if av1 else ()))
 
 
 def has_german(release):
@@ -59,12 +60,23 @@ def has_german(release):
     return "german" in langs or bool(_GERMAN.search(title))
 
 
+_DUAL = re.compile(r"(?<![a-z0-9])(dl|dual|ml|multi)(?![a-z0-9])", re.I)
+
+
 def language_ok(release, mode, current_langs=()):
+    """'keep': alle Sprachen der vorhandenen Datei müssen wieder dabei sein. Ein deutsches Release mit DL/Dual/ML
+    im Titel gilt als Deutsch plus Originalton, auch wenn Sonarr/Radarr nur 'German' daraus liest."""
     if mode == "any":
         return True
     if mode == "keep":
         langs = {(l.get("name") or "").lower() for l in release.get("languages") or [] if isinstance(l, dict)}
-        return {c.lower() for c in current_langs} <= langs
+        title = release.get("title") or ""
+        if has_german(release):
+            langs.add("german")
+        missing = {c.lower() for c in current_langs} - langs
+        if missing and "german" in langs and _DUAL.search(title):
+            missing = set()
+        return not missing
     return has_german(release)
 
 
