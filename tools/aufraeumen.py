@@ -1,0 +1,49 @@
+"""Verwaiste Serien-Dateien aufräumen: alte Fassungen, zu denen Sonarr bereits eine andere Datei verwaltet.
+
+Liest /tmp/verwaist.tsv (aus dem Prüfbericht) und fragt Sonarr. Ohne LOS=ja wird nichts verschoben.
+  SK=<Sonarr-API-Key> python3 tools/aufraeumen.py                      Übersicht je Serie
+  SK=... SERIE="Outlander" python3 tools/aufraeumen.py                 eine Serie im Detail
+  sudo SK=... SERIE="Outlander" LOS=ja python3 tools/aufraeumen.py     diese Serie verschieben
+Ziel ist /opt/mediarr/serien/!Aufraeumen!/, nicht Sonarrs Papierkorb. Serien mit abweichender Zählung bleiben außen vor.
+"""
+import collections, json, os, re, sys, unicodedata, urllib.request
+G = 1024 ** 3
+BASE, DEST = "/opt/mediarr/serien", "/opt/mediarr/serien/!Aufraeumen!"
+ONLY, GO = os.environ.get("SERIE", ""), os.environ.get("LOS") == "ja"
+nf = lambda p: unicodedata.normalize("NFC", p)
+def api(path):
+    req = urllib.request.Request("http://127.0.0.1:8989/api/v3" + path, headers={"X-Api-Key": os.environ["SK"]})
+    return json.load(urllib.request.urlopen(req, timeout=300))
+series = {nf("/".join(s["path"].rstrip("/").split("/")[-2:])): s for s in api("/series")}
+rows = [l.rstrip("\n").split("\t") for l in open("/tmp/verwaist.tsv")]
+rows = [(int(s), p) for label, s, p in rows if label.startswith("Serie: zusätzliche")]
+pat = [re.compile(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})"), re.compile(r"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")]
+info, dup, suspect = {}, collections.defaultdict(list), set()
+for size, p in rows:
+    rel = nf(p[len(BASE) + 1:]); key = "/".join(rel.split("/")[:2]); s = series.get(key)
+    m = next((x.search(os.path.basename(rel)) for x in pat if x.search(os.path.basename(rel))), None)
+    if not s or not m: continue
+    if s["id"] not in info:
+        files = {f["id"]: f for f in api(f"/episodefile?seriesId={s['id']}")}
+        info[s["id"]] = {(e["seasonNumber"], e["episodeNumber"]): files.get(e.get("episodeFileId"))
+                         for e in api(f"/episode?seriesId={s['id']}")}
+    k = (int(m.group(1)), int(m.group(2)))
+    if k not in info[s["id"]]: suspect.add(key)          # Zählung passt nicht zu Sonarr
+    elif info[s["id"]][k]: dup[key].append((size, p, info[s["id"]][k]))
+moved = same = total = 0
+log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
+for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
+    if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
+    items = dup[key]; ident = sum(1 for s, _, t in items if t.get("size") == s)
+    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, davon {ident:4d} bytegleich mit der verwalteten  {key}")
+    for size, p, t in items:
+        total += size; same += t.get("size") == size
+        if ONLY and not GO:
+            print(f"     {size / G:5.1f} GB  {p[len(BASE) + 1 + len(key) + 1:]}\n        verwaltet: {t.get('size', 0) / G:5.1f} GB  {t.get('relativePath')}")
+        if GO and os.path.isfile(p):
+            target = os.path.join(DEST, p[len(BASE) + 1:])
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.rename(p, target); log.write(f"{p}\t{target}\n"); moved += 1
+print(f"\nAusgelassen wegen abweichender Zählung: {len(suspect & set(dup))} Serien")
+print(f"Summe: {total / G:.0f} GB, davon bytegleiche Dateien: {same}")
+print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
