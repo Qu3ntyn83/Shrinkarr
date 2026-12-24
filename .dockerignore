@@ -1,0 +1,7 @@
+.git
+data
+.env
+tests
+deploy
+__pycache__
+.pytest_cache

@@ -1,0 +1,18 @@
+services:
+  shrinkarr:
+    build:
+      context: .
+      args:
+        PUID: ${PUID:-1000}
+        PGID: ${PGID:-1000}
+    image: shrinkarr:latest
+    container_name: shrinkarr
+    restart: unless-stopped
+    ports:
+      - "${BIND:-0.0.0.0}:${PORT:-8586}:8586"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      WEB_USER: ${WEB_USER:-}
+      WEB_PASS: ${WEB_PASS:-}
+    volumes:
+      - ./data:/data

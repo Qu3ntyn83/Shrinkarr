@@ -1,1 +1,85 @@
 # Shrinkarr
+
+Verkleinert eine von Radarr und Sonarr verwaltete Bibliothek, indem es zu vorhandenen Filmen und Staffeln **kleinere Releases derselben Qualitätsstufe** sucht, lädt und die alte Datei ersetzen lässt. Es wird nichts neu kodiert. Die Arbeit erledigen Radarr, Sonarr und der Download-Client; Shrinkarr entscheidet nur, was sich lohnt.
+
+> Arbeitsname. Unter `dan6erbond/shrinkarr` gibt es bereits ein anderes Projekt gleichen Namens (qBittorrent-Aufräumer). Vor einer Veröffentlichung umbenennen.
+
+## Was es tut
+
+1. **Einlesen:** Filme aus Radarr, Staffeln aus Sonarr, jeweils mit Größe, Laufzeit, Qualitätsstufe.
+2. **Aussortieren:** Was unter der Mindestgröße liegt, das Ausschluss-Tag trägt, unvollständig ist oder schon nah an der Mindestbitrate liegt, wird nie gesucht.
+3. **Suchen:** Für die Titel mit dem größten Abstand zur Mindestbitrate fragt es über Radarr/Sonarr die Indexer ab (begrenzt je Lauf).
+4. **Auswählen:** kleinstes Release, das alle Regeln erfüllt (siehe unten).
+5. **Laden:** Übergabe an Radarr/Sonarr, die wie gewohnt herunterladen und importieren. Die alte Datei wandert in deren Papierkorb.
+6. **Prüfen:** Nach dem Import kontrolliert Shrinkarr Größe, Mindestbitrate und Tonspur. Abweichungen stehen unter „Ersetzt“ mit dem Vermerk „prüfen“.
+
+Serien werden **staffelweise** über Staffelpakete ersetzt, nie über Einzelfolgen. Specials (Staffel 0) und unvollständige Staffeln bleiben unberührt.
+
+## Regeln für ein Ersatz-Release
+
+| Regel | Standard |
+| --- | --- |
+| Qualitätsstufe | exakt dieselbe wie die vorhandene Datei (z. B. Bluray-1080p) |
+| Sprache | deutsche Tonspur (Sprache laut Radarr/Sonarr oder `German`/`Deutsch` im Titel); `Subbed`/`OmU` fällt raus |
+| Mindestersparnis | 25 % und 500 MB |
+| Höchstersparnis | 90 % (darunter gilt ein Release als verdächtig klein) |
+| Mindestbitrate | je Auflösung und Codec, Tabelle in den Einstellungen (1080p: H.264 4500, H.265 2500, AV1 2000 kbit/s) |
+| Torrents | mindestens 3 Seeder |
+| Ablehnungen von Radarr/Sonarr | übergangen wird nur „ist kein Upgrade“; Blocklist, Warteschlange, Indexer-Regeln usw. gelten weiter |
+
+Die Mindestbitrate ist der eigentliche Qualitätsregler. „Gleiche Qualitätsstufe“ sagt nur etwas über Quelle und Auflösung, nicht über die Bildqualität. Wer vorsichtiger sein will, hebt die Werte an.
+
+## Sicherheitsnetze
+
+- **Testlauf** ist beim ersten Start aktiv: Shrinkarr sammelt nur Vorschläge. Erst nach dem Abschalten in den Einstellungen lädt es selbst.
+- **Papierkorb-Pflicht:** Ohne eingerichteten Papierkorb in Radarr/Sonarr (Einstellungen → Medienverwaltung) wird nichts geladen.
+- **Grenzen je Lauf:** 20 Suchen, 5 Downloads, höchstens 3 offene Downloads gleichzeitig.
+- **Abklingzeit:** Nach „kein Treffer“ wird derselbe Titel 30 Tage nicht erneut gesucht. Ersetzte Titel werden nie wieder angefasst.
+- **Ausschluss:** Tag `no-shrink` in Radarr/Sonarr oder Knopf „Ausschließen“.
+- **Blockierter Import:** Verweigert Radarr/Sonarr den Import, weil die neue Datei kein Upgrade ist, setzt Shrinkarr ihn nach 15 Minuten per manuellem Import durch. Abschaltbar.
+
+## Installation
+
+```bash
+sudo bash deploy/setup-d-dock-03.sh
+```
+
+Das Skript legt `/opt/shrinkarr` an, baut das Image, startet den Container und wartet, bis er antwortet. Erneut ausgeführt aktualisiert es den Code; `data/` und `.env` bleiben erhalten.
+
+Danach in der Weboberfläche (`http://<host>:8586`) unter **Einstellungen** Radarr und Sonarr eintragen, **Testen**, dann **Nur einlesen**.
+
+Von Hand:
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+## Betrieb
+
+- Daten: `./data/shrinkarr.db` (SQLite, enthält die API-Keys). Liegt im VM-Backup; keine weiteren Daten.
+- Anmeldung: optional `WEB_USER`/`WEB_PASS` in `.env` (HTTP Basic). Ohne Anmeldung nur intern betreiben.
+- Updates: Image wird lokal gebaut, daher kein automatisches Update. Neuer Stand: Setup-Skript erneut ausführen.
+- Rückbau: `cd /opt/shrinkarr && sudo docker compose down && sudo rm -rf /opt/shrinkarr`
+
+## Grenzen
+
+- Geprüft gegen eine nachgebildete Radarr-/Sonarr-API (`tests/mock_arr.py`), **nicht** gegen echte Instanzen. Erste Läufe im Testlauf beobachten.
+- Die Tonspur-Prüfung nach dem Import stützt sich auf die Angaben von Radarr/Sonarr. Fehlen sie, gibt es keine Warnung.
+- HDR, Dolby Vision und Tonformate werden nicht verglichen. Ein kleineres Release kann Atmos gegen AC3 tauschen.
+- Erlaubt das Qualitätsprofil Upgrades über Custom-Format-Punkte, kann Radarr/Sonarr später wieder ein größeres Release holen.
+
+## Tests
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest -q tests
+```
+
+## Unterstützen
+
+[Buy me a coffee](https://buymeacoffee.com/quentyn83)
+
+## Lizenz
+
+MIT

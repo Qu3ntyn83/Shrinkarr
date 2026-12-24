@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shrinkarr</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23e2470d'/%3E%3Cpath fill='%23fff' d='M4 8h4v16H4zM24 8h4v16h-4zM10 10l6 6-6 6zM22 10l-6 6 6 6z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 64 28" aria-hidden="true"><path d="M2 4h6v20H2zM56 4h6v20h-6zM8 13h14v2H8zM42 13h14v2H42z"/><path d="M22 8l8 6-8 6zM42 8l-8 6 8 6z"/></svg>
+    <h1>Shrinkarr</h1>
+    <span id="mode" class="tag"></span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="titel" aria-selected="true">Titel</button>
+    <button role="tab" data-view="protokoll" aria-selected="false">Protokoll</button>
+    <button role="tab" data-view="einstellungen" aria-selected="false">Einstellungen</button>
+  </nav>
+</header>
+
+<section class="gauge" aria-label="Stand">
+  <div class="saved">
+    <span class="label">Freigeräumt</span>
+    <output id="saved">–</output>
+    <span class="sub" id="savedSub"></span>
+  </div>
+  <dl class="facts">
+    <div><dt>Bibliothek</dt><dd id="fLib">–</dd></div>
+    <div><dt>Kandidaten</dt><dd id="fEl">–</dd></div>
+    <div><dt>Vorschläge</dt><dd id="fProp">–</dd></div>
+    <div><dt>Unterwegs</dt><dd id="fAct">–</dd></div>
+  </dl>
+  <div class="run">
+    <button id="btnRun" class="primary">Lauf starten</button>
+    <button id="btnScan">Nur einlesen</button>
+    <p id="runInfo" class="sub"></p>
+  </div>
+</section>
+
+<main>
+  <section id="view-titel" class="view">
+    <div class="filters">
+      <div class="chips" id="chips"></div>
+      <select id="fSystem" aria-label="Quelle">
+        <option value="">Filme und Serien</option><option value="radarr">Filme</option><option value="sonarr">Serien</option>
+      </select>
+      <input id="fQ" type="search" placeholder="Titel suchen" aria-label="Titel suchen">
+    </div>
+    <p class="legend"><i class="lg cur"></i>jetzt <i class="lg floor"></i>Sperrzone unter Mindestbitrate <i class="lg cand"></i>Ersatz</p>
+    <ol id="list" class="list"></ol>
+    <p id="empty" class="empty" hidden></p>
+  </section>
+
+  <section id="view-protokoll" class="view" hidden>
+    <table class="log"><tbody id="log"></tbody></table>
+  </section>
+
+  <section id="view-einstellungen" class="view" hidden>
+    <form id="form" autocomplete="off">
+      <fieldset>
+        <legend>Verbindungen</legend>
+        <div class="conn">
+          <label>Radarr-URL<input name="radarr_url" placeholder="http://radarr-host:7878"></label>
+          <label>API-Key<input name="radarr_api_key" type="password" placeholder=""></label>
+          <button type="button" data-test="radarr">Testen</button><span class="res" id="res-radarr"></span>
+        </div>
+        <div class="conn">
+          <label>Sonarr-URL<input name="sonarr_url" placeholder="http://sonarr-host:8989"></label>
+          <label>API-Key<input name="sonarr_api_key" type="password" placeholder=""></label>
+          <button type="button" data-test="sonarr">Testen</button><span class="res" id="res-sonarr"></span>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Betrieb</legend>
+        <label class="check"><input type="checkbox" name="dry_run"> Testlauf: nur Vorschläge sammeln, nichts laden</label>
+        <label class="check"><input type="checkbox" name="auto_enabled"> Täglich automatisch laufen</label>
+        <div class="grid">
+          <label>Startzeit<input name="run_at" type="time"></label>
+          <label>Suchen je Lauf<input name="max_searches" type="number" min="1" max="200"></label>
+          <label>Downloads je Lauf<input name="max_grabs" type="number" min="1" max="50"></label>
+          <label>Gleichzeitig offen<input name="max_active" type="number" min="1" max="50"></label>
+          <label>Erneut suchen nach (Tage)<input name="cooldown_days" type="number" min="1" max="365"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Grenzen</legend>
+        <div class="grid">
+          <label>Mindestersparnis (%)<input name="min_savings_pct" type="number" min="1" max="95"></label>
+          <label>Höchstersparnis (%)<input name="max_savings_pct" type="number" min="1" max="95"></label>
+          <label>Mindestersparnis (MB)<input name="min_abs_savings_mb" type="number" min="0"></label>
+          <label>Erst ab Größe (GB)<input name="min_size_gb" type="number" min="0"></label>
+          <label>Mindest-Seeder (Torrent)<input name="min_seeders" type="number" min="0"></label>
+          <label>Ausschluss-Tag<input name="exclude_tag"></label>
+          <label>Qualität<select name="quality_mode"><option value="same_quality">exakt gleiche Stufe</option><option value="same_resolution">gleiche Auflösung, Quelle egal</option></select></label>
+          <label>Sprache<select name="language_mode"><option value="german">nur mit deutscher Tonspur</option><option value="keep">vorhandene Sprachen erhalten</option><option value="any">egal</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" name="skip_2160"> 4K nicht anfassen</label>
+        <h3>Mindestbitrate in kbit/s (Bild und Ton zusammen)</h3>
+        <table class="floors" id="floors"></table>
+      </fieldset>
+      <fieldset>
+        <legend>Sicherheit</legend>
+        <label class="check"><input type="checkbox" name="require_recycle_bin"> Nur laden, wenn in Radarr/Sonarr ein Papierkorb eingerichtet ist</label>
+        <label class="check"><input type="checkbox" name="force_import"> Blockierten Import nach Wartezeit durchsetzen</label>
+        <div class="grid">
+          <label>Wartezeit Import (Minuten)<input name="import_wait_min" type="number" min="1"></label>
+          <label>Download aufgeben nach (Stunden)<input name="give_up_hours" type="number" min="1"></label>
+        </div>
+      </fieldset>
+      <div class="actions"><button class="primary">Speichern</button><span id="saveRes" class="res"></span></div>
+    </form>
+  </section>
+</main>
+<footer><span id="ver"></span></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
