@@ -24,6 +24,7 @@ DEFAULTS = {
     "min_size_gb": 3,               # kleinere Filme/Staffeln gar nicht anfassen
     "quality_mode": "same_tier",    # same_tier | same_quality | same_resolution
     "language_mode": "german",      # german | keep | any
+    "prefer_german": True,          # gibt es ein zulässiges deutsches Release, gewinnt es auch gegen ein kleineres anderes
     "min_seeders": 3,
     "skip_2160": False,
     "allow_av1": False,             # AV1 können viele Abspielgeräte nicht direkt wiedergeben

@@ -75,8 +75,8 @@ def _season_info(files, fallback_runtime):
             "codec": rules.codec_of(mi.get("videoCodec")), "hdr": _is_hdr(ref_file),
             "runtime": sum(runtimes) if all(runtimes) else fallback_runtime,
             "size": sum(int(f.get("size") or 0) for f in files),
-            # nur Sprachen, die in jeder Folge vorhanden sind
-            "langs": sorted(set.intersection(*(set(rules.audio_langs(f)) for f in files)))}
+            # jede Sprache, die in irgendeiner Folge vorkommt: hat eine Folge Deutsch, muss der Ersatz Deutsch haben
+            "langs": sorted(set().union(*(rules.audio_langs(f) for f in files)))}
 
 
 def scan(system, cfg):

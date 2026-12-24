@@ -304,6 +304,23 @@ def test_keep_mode_never_drops_german(fresh):
     assert "Sprache passt nicht" in dark["note"]
 
 
+def test_english_only_season_prefers_german_and_mixed_season_requires_it(fresh):
+    db.save_settings({"language_mode": "keep", "radarr_url": ""})
+    for f in mock_arr.S["epfiles"]:                                 # rein englische Staffel
+        f["languages"] = [mock_arr.EN]
+        f["mediaInfo"]["audioLanguages"] = "eng"
+    engine.run()
+    assert json.loads(by_title()["Dark – Staffel 1"]["cand"])["guid"] == "s1"     # deutsch 18 GB vor englisch 14 GB
+    db.save_settings({"prefer_german": False})
+    db.conn().execute("UPDATE items SET state='neu', last_search=0")
+    engine.run()
+    assert json.loads(by_title()["Dark – Staffel 1"]["cand"])["guid"] == "s3"     # ohne Vorrang: das kleinere englische
+    mock_arr.S["epfiles"][0]["mediaInfo"]["audioLanguages"] = "ger/eng"           # eine Folge mit Deutsch genügt
+    db.conn().execute("UPDATE items SET state='neu', last_search=0")
+    engine.run()
+    assert json.loads(by_title()["Dark – Staffel 1"]["cand"])["guid"] == "s1"
+
+
 def test_missing_recycle_bin_blocks_only_that_system(fresh):
     db.save_settings({"dry_run": False, "max_grabs": 10, "max_active": 10})
     mock_arr.S["recycle"] = "/x"

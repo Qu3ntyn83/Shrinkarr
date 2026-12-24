@@ -167,6 +167,13 @@ def compat_checks(title, ctx, cfg, target_bucket):
     ]
 
 
+def _smallest(ok, cfg):
+    """Kleinstes zulässiges Release; mit 'Deutsch bevorzugen' gewinnt ein deutsches auch gegen ein kleineres fremdsprachiges."""
+    ok.sort(key=lambda r: (0 if not cfg.get("prefer_german") or has_german(r) else 1, int(r["size"]),
+                           0 if r.get("protocol") == "usenet" else 1))
+    return ok[0] if ok else None
+
+
 def choose(releases, ctx, cfg):
     """Bestes Ersatz-Release oder None, dazu je Release der Grund der Ablehnung.
 
@@ -209,8 +216,7 @@ def choose(releases, ctx, cfg):
             why.append({"title": title, "size": size, "reason": reason, "stage": stage})
         else:
             ok.append(r)
-    ok.sort(key=lambda r: (int(r["size"]), 0 if r.get("protocol") == "usenet" else 1))
-    return (ok[0] if ok else None), why
+    return _smallest(ok, cfg), why
 
 
 def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=False):
@@ -245,8 +251,7 @@ def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=
             why.append({"title": title, "size": size, "reason": reason, "stage": stage})
         else:
             ok.append(r)
-    ok.sort(key=lambda r: (int(r["size"]), 0 if r.get("protocol") == "usenet" else 1))
-    return (ok[0] if ok else None), why
+    return _smallest(ok, cfg), why
 
 
 def _range(ctx, cfg, prefix):
