@@ -33,6 +33,13 @@ DEFAULTS = {
     "import_wait_min": 15,
     "give_up_hours": 72,
     "floors": DEFAULT_FLOORS,
+    # Aufwerten: Titel unter der Zielauflösung durch das kleinste Release in Zielauflösung ersetzen
+    "upgrade_enabled": False,
+    "upgrade_target": "1080",       # 720 | 1080 | 2160
+    "upgrade_min_gb": 2.0,          # je Film
+    "upgrade_max_gb": 10.0,
+    "upgrade_ep_min_gb": 0.5,       # je Folge
+    "upgrade_ep_max_gb": 3.0,
 }
 SECRET = ("radarr_api_key", "sonarr_api_key")
 
@@ -67,6 +74,9 @@ def init():
     cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
     if "source" not in cols:            # ab 0.2.0
         c.execute("ALTER TABLE items ADD COLUMN source TEXT DEFAULT ''")
+    if "kind" not in cols:              # ab 0.3.0
+        c.execute("ALTER TABLE items ADD COLUMN kind TEXT DEFAULT 'shrink'")
+        c.execute("ALTER TABLE items ADD COLUMN episodes INTEGER DEFAULT 1")
 
 
 def get(key):
@@ -93,6 +103,8 @@ def save_settings(values):
             v = bool(v)
         elif want is int:
             v = int(v)
+        elif want is float:
+            v = float(v)
         elif want is str:
             v = str(v).strip()
         elif want is dict and not isinstance(v, dict):

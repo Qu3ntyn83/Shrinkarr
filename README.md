@@ -29,6 +29,10 @@ Serien werden **staffelweise** über Staffelpakete ersetzt, nie über Einzelfolg
 
 Die Mindestbitrate ist der eigentliche Qualitätsregler. „Gleiche Qualitätsstufe“ sagt nur etwas über Quelle und Auflösung, nicht über die Bildqualität. Wer vorsichtiger sein will, hebt die Werte an.
 
+## Aufwerten (optional, standardmäßig aus)
+
+Titel unter der Zielauflösung (Standard 1080p) werden nicht verkleinert, sondern durch das **kleinste Release in Zielauflösung** ersetzt, das im gewählten Größenbereich liegt (Film: 2 bis 10 GB, Serien: 0,5 bis 3 GB je Folge). Quelle mindestens WEB-DL, Sprache und Mindestbitrate wie beim Verkleinern. Ist Aufwerten an, bekommt es die Hälfte der Suchen je Lauf. Lässt das Qualitätsprofil in Radarr/Sonarr die Zielstufe nicht zu, wird nichts geladen.
+
 ## Sicherheitsnetze
 
 - **Testlauf** ist beim ersten Start aktiv: Shrinkarr sammelt nur Vorschläge. Erst nach dem Abschalten in den Einstellungen lädt es selbst.

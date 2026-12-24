@@ -14,6 +14,7 @@ def q(qid, name, res, source, modifier="none"):
 
 
 BLURAY, WEBDL = q(7, "Bluray-1080p", 1080, "bluray"), q(3, "WEBDL-1080p", 1080, "webdl")
+DVD, HD720 = q(2, "DVD", 480, "dvd"), q(6, "Bluray-720p", 720, "bluray")
 REMUX, HDTV = q(30, "Remux-1080p", 1080, "bluray", "remux"), q(9, "HDTV-1080p", 1080, "tv")
 DE, EN = {"id": 4, "name": "German"}, {"id": 1, "name": "English"}
 
@@ -42,6 +43,7 @@ def reset():
         movie(5, "Geschützt", 2017, 35, 130, tags=[9]),
         movie(6, "Schon klein", 2022, 3.2, 240, codec="x265"),
         movie(7, "Remux", 2015, 28, 120, quality=REMUX),
+        movie(8, "Alt", 1999, 1.4, 100, codec="xvid", quality=DVD),
     ]}
     S["movie_rel"] = {
         1: [rel("d1", "Dune.2021.German.DL.1080p.BluRay.x265-GRP", 9),
@@ -57,6 +59,13 @@ def reset():
         7: [rel("r1", "Remux.2015.German.DL.1080p.BluRay.x264-GRP", 9, rejections=()),
             rel("r2", "Remux.2015.German.DL.1080p.HDTV.x264-GRP", 5, quality=HDTV, rejections=()),
             rel("r3", "Remux.2015.German.DL.1080p.BluRay.REMUX.AVC-GRP", 27, quality=REMUX, rejections=())],
+        8: [rel("u1", "Alt.1999.German.DL.1080p.BluRay.x265-GRP", 3, rejections=()),
+            rel("u2", "Alt.1999.German.DL.1080p.BluRay.x264-BIG", 12, rejections=()),
+            rel("u3", "Alt.1999.German.DL.1080p.BluRay.x265-TINY", 1.2, rejections=()),
+            rel("u4", "Alt.1999.German.DL.720p.BluRay.x264-GRP", 2.5, quality=HD720, rejections=()),
+            rel("u5", "Alt.1999.German.1080p.HDTV.x264-GRP", 2.5, quality=HDTV, rejections=()),
+            rel("u6", "Alt.1999.German.DL.1080p.BluRay.x265-NOPE", 2.8,
+                rejections=("Bluray-1080p is not wanted in profile",))],
         4: [rel("n1", "Nur.Englisch.2018.1080p.BluRay.x265-GRP", 7, langs=(EN,))],
     }
     eps = [{"id": 500 + i, "seriesId": 10, "seasonNumber": 1, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),
@@ -163,6 +172,7 @@ def _import(system, rec):
     if system == "radarr":
         m = S["movies"][rec["movieId"]]
         m["movieFile"] = {**m["movieFile"], "id": S["next_file"], "size": r["size"],
+                          "quality": copy.deepcopy(r["quality"]),
                           "mediaInfo": {**m["movieFile"]["mediaInfo"], "videoCodec": codec,
                                         "audioLanguages": S.get("new_audio", "ger/eng")}}
     else:

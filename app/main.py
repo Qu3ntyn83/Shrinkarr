@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, db, engine
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
@@ -92,23 +92,32 @@ def status():
     c = db.conn()
     counts = {r["state"]: r["n"] for r in c.execute("SELECT state, COUNT(*) n FROM items GROUP BY state")}
     row = c.execute("SELECT COALESCE(SUM(saved),0) saved, COALESCE(SUM(old_size),0) before FROM items "
-                    "WHERE state IN ('importiert','warnung')").fetchone()
+                    "WHERE state IN ('importiert','warnung') AND kind='shrink'").fetchone()
+    up = c.execute("SELECT COUNT(*) n, COALESCE(SUM(-saved),0) grown FROM items "
+                   "WHERE state IN ('importiert','warnung') AND kind='upgrade'").fetchone()
     pot = c.execute("SELECT COALESCE(SUM(json_extract(cand,'$.size')),0) cand, COALESCE(SUM(cur_size),0) cur "
-                    "FROM items WHERE state='vorschlag'").fetchone()
+                    "FROM items WHERE state='vorschlag' AND kind='shrink'").fetchone()
     lib = c.execute("SELECT COALESCE(SUM(cur_size),0) size, COUNT(*) n, COALESCE(SUM(eligible),0) el FROM items").fetchone()
     cfg = db.settings()
     return {"version": VERSION, **engine.STATUS, "counts": counts, "saved": row["saved"], "before": row["before"],
             "proposed_savings": pot["cur"] - pot["cand"], "library": lib["size"], "titles": lib["n"],
-            "eligible": lib["el"], "dry_run": cfg["dry_run"], "auto_enabled": cfg["auto_enabled"],
+            "eligible": lib["el"], "upgraded": up["n"], "grown": up["grown"],
+            "upgrade_enabled": cfg["upgrade_enabled"], "dry_run": cfg["dry_run"], "auto_enabled": cfg["auto_enabled"],
             "run_at": cfg["run_at"],
             "configured": {s: arr.enabled(s) for s in ("radarr", "sonarr")}}
 
 
+SORTS = {"potenzial": "CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC", "groesse": "cur_size DESC",
+         "groesse_auf": "cur_size ASC", "bitrate": "kbps DESC", "titel": "title COLLATE NOCASE", "neu": "updated DESC"}
+
+
 @app.get("/api/items")
-def list_items(state: str = "", system: str = "", q: str = "", limit: int = 300):
+def list_items(state: str = "", system: str = "", q: str = "", sort: str = "", limit: int = 300):
     where, args = ["1=1"], []
     if state == "offen":
-        where.append("eligible=1 AND state IN ('neu','kein_treffer')")
+        where.append("eligible=1 AND kind='shrink' AND state IN ('neu','kein_treffer')")
+    elif state == "aufwerten":
+        where.append("eligible=1 AND kind='upgrade' AND state IN ('neu','kein_treffer')")
     elif state == "fertig":
         where.append("state IN ('importiert','warnung')")
     elif state == "ruht":
@@ -122,8 +131,7 @@ def list_items(state: str = "", system: str = "", q: str = "", limit: int = 300)
     if q:
         where.append("title LIKE ?")
         args.append(f"%{q}%")
-    order = "updated DESC" if state in ("fertig", "geladen", "fehler") else \
-        "CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC"
+    order = SORTS.get(sort) or (SORTS["neu"] if state in ("fertig", "geladen", "fehler") else SORTS["potenzial"])
     rows = db.items(" AND ".join(where), args, f"{order} LIMIT {max(1, min(int(limit), 1000))}")
     return [_public(r) for r in rows]
 
@@ -203,6 +211,11 @@ async def put_settings(request: Request):
         time.strptime(run_at, "%H:%M")
     except ValueError:
         raise HTTPException(422, "Uhrzeit bitte als HH:MM")
+    if str(body.get("upgrade_target", "1080")) not in ("720", "1080", "2160"):
+        raise HTTPException(422, "Zielauflösung: 720, 1080 oder 2160")
+    for lo, hi in (("upgrade_min_gb", "upgrade_max_gb"), ("upgrade_ep_min_gb", "upgrade_ep_max_gb")):
+        if lo in body and hi in body and not 0 <= float(body[lo]) < float(body[hi]):
+            raise HTTPException(422, "Größenbereich: Minimum muss kleiner als Maximum sein")
     for k in ("min_savings_pct", "max_savings_pct"):
         if k in body and not 1 <= int(body[k]) <= 95:
             raise HTTPException(422, "Ersparnis-Grenzen müssen zwischen 1 und 95 % liegen")

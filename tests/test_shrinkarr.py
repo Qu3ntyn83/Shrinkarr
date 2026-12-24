@@ -206,6 +206,34 @@ def test_limits_recycle_bin_and_language_check(fresh):
     assert any("Papierkorb" in e["msg"] for e in db.conn().execute("SELECT msg FROM events"))
 
 
+def test_upgrade_low_quality(fresh):
+    engine.run()
+    assert by_title()["Alt (1999)"]["skip_reason"] == "unter Mindestgröße"      # Aufwerten aus: bleibt liegen
+    db.save_settings({"upgrade_enabled": True, "dry_run": False, "max_grabs": 10, "max_active": 10})
+    engine.run()
+    alt = by_title()["Alt (1999)"]
+    assert alt["kind"] == "upgrade" and alt["state"] == "geladen"
+    assert "u1" in httpx.get(MOCK + "/_state").json()["grabs"]       # kleinstes 1080p im Bereich 2-10 GB
+    reasons = {w["title"].split("-")[-1]: w["reason"] for w in json.loads(alt["rejected"])}
+    assert reasons["BIG"] == "über dem Größenbereich" and reasons["TINY"] == "unter dem Größenbereich"
+    assert reasons["NOPE"].startswith("abgelehnt") and "Zielauflösung" in reasons["GRP"]
+    httpx.post(MOCK + "/_advance")
+    engine.track_all(db.settings())
+    engine.track_all(db.settings()); engine.track_all(db.settings())
+    alt = by_title()["Alt (1999)"]
+    assert alt["state"] == "importiert" and alt["saved"] < 0 and "aufgewertet" in alt["note"]
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as c:
+        st = c.get("/api/status").json()
+        assert st["upgraded"] == 1 and st["saved"] > 0 and abs(st["grown"] - 1.6 * GB) < 100
+        sizes = [i["cur_size"] for i in c.get("/api/items?sort=groesse").json()]
+        assert sizes == sorted(sizes, reverse=True) and len(sizes) > 5
+        sizes = [i["cur_size"] for i in c.get("/api/items?sort=groesse_auf").json()]
+        assert sizes == sorted(sizes)
+        assert c.put("/api/settings", json={"upgrade_min_gb": 5, "upgrade_max_gb": 2}).status_code == 422
+
+
 def test_max_active_blocks_new_grabs(fresh):
     db.save_settings({"dry_run": False, "max_active": 2})
     engine.run()

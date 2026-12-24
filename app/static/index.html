@@ -47,6 +47,11 @@
       <select id="fSystem" aria-label="Quelle">
         <option value="">Filme und Serien</option><option value="radarr">Filme</option><option value="sonarr">Serien</option>
       </select>
+      <select id="fSort" aria-label="Sortierung">
+        <option value="">Sortierung: automatisch</option><option value="groesse">Größe, größte zuerst</option>
+        <option value="groesse_auf">Größe, kleinste zuerst</option><option value="potenzial">Abstand zur Mindestbitrate</option>
+        <option value="bitrate">Bitrate</option><option value="titel">Titel</option><option value="neu">zuletzt geändert</option>
+      </select>
       <input id="fQ" type="search" placeholder="Titel suchen" aria-label="Titel suchen">
     </div>
     <p class="legend"><i class="lg cur"></i>jetzt <i class="lg floor"></i>Sperrzone unter Mindestbitrate <i class="lg cand"></i>Ersatz</p>
@@ -100,6 +105,18 @@
         <label class="check"><input type="checkbox" name="skip_2160"> 4K nicht anfassen</label>
         <h3>Mindestbitrate in kbit/s (Bild und Ton zusammen)</h3>
         <table class="floors" id="floors"></table>
+      </fieldset>
+      <fieldset>
+        <legend>Aufwerten</legend>
+        <label class="check"><input type="checkbox" name="upgrade_enabled"> Titel unter der Zielauflösung durch das kleinste Release in Zielauflösung ersetzen</label>
+        <div class="grid">
+          <label>Zielauflösung<select name="upgrade_target"><option value="720">720p</option><option value="1080">1080p</option><option value="2160">2160p</option></select></label>
+          <label>Film: mindestens (GB)<input name="upgrade_min_gb" type="number" min="0" step="0.1"></label>
+          <label>Film: höchstens (GB)<input name="upgrade_max_gb" type="number" min="0" step="0.1"></label>
+          <label>Folge: mindestens (GB)<input name="upgrade_ep_min_gb" type="number" min="0" step="0.1"></label>
+          <label>Folge: höchstens (GB)<input name="upgrade_ep_max_gb" type="number" min="0" step="0.1"></label>
+        </div>
+        <p class="sub">Gilt für alles unter der Zielauflösung. Quelle mindestens WEB-DL, Sprache und Mindestbitrate wie oben. Die Dateien werden dabei größer.</p>
       </fieldset>
       <fieldset>
         <legend>Sicherheit</legend>

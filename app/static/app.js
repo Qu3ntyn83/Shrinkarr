@@ -4,7 +4,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const GB = 1024 ** 3;
 const nf = (n, d = 1) => n.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
 const size = b => b >= 1024 * GB ? nf(b / 1024 / GB, 2) + " TB" : b >= GB ? nf(b / GB) + " GB" : nf(b / 1024 ** 2, 0) + " MB";
-const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"],
+const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"], ["aufwerten", "Aufwerten"],
   ["kein_treffer", "Kein Treffer"], ["fehler", "Fehler"], ["ruht", "Nichts zu holen"], ["ausgeschlossen", "Ausgeschlossen"]];
 const STATE = { neu: "offen", kein_treffer: "kein Treffer", vorschlag: "Vorschlag", geladen: "unterwegs", importiert: "ersetzt",
   warnung: "prüfen", fehler: "Fehler", ausgeschlossen: "ausgeschlossen" };
@@ -29,8 +29,8 @@ async function loadStatus() {
   const s = status, c = s.counts;
   const [num, unit] = size(s.saved).split(" ");
   $("#saved").innerHTML = ""; $("#saved").append(num, el("small", "", unit));
-  $("#savedSub").textContent = s.before ? `${nf(100 * s.saved / s.before, 0)} % der ersetzten Titel (vorher ${size(s.before)})`
-    : "noch nichts ersetzt";
+  $("#savedSub").textContent = (s.before ? `${nf(100 * s.saved / s.before, 0)} % der ersetzten Titel (vorher ${size(s.before)})`
+    : "noch nichts verkleinert") + (s.upgraded ? ` · ${s.upgraded} aufgewertet (+${size(s.grown)})` : "");
   $("#fLib").textContent = size(s.library);
   $("#fEl").textContent = `${s.eligible} von ${s.titles}`;
   $("#fProp").textContent = c.vorschlag ? `${c.vorschlag} · ${size(Math.max(0, s.proposed_savings))}` : "0";
@@ -60,28 +60,30 @@ async function loadStatus() {
 
 function caliper(it) {
   const wrap = el("div");
-  const done = ["importiert", "warnung"].includes(it.state);
-  const base = done ? it.old_size : it.cur_size;
+  const done = ["importiert", "warnung"].includes(it.state), up = it.kind === "upgrade";
+  const from = done ? it.old_size : it.cur_size;
   const target = done ? it.new_size : it.cand ? it.cand.size : 0;
-  const cal = el("div", "cal" + (done ? " done" : ""));
+  const base = Math.max(from, up ? target : 0);              // beim Aufwerten ist die neue Datei der Maßstab
+  const cal = el("div", "cal" + (up ? " up" : done ? " done" : ""));
   const pct = v => Math.max(0, Math.min(100, base ? 100 * v / base : 0));
-  const floor = el("div", "floor"); floor.style.width = pct(it.floor_size) + "%";
-  cal.append(el("div", "beam"), floor);
+  cal.append(el("div", "beam"));
+  if (!up) { const floor = el("div", "floor"); floor.style.width = pct(it.floor_size) + "%"; cal.append(floor); }
   if (target) {
-    const fill = el("div", "fill"), jaw = el("div", "jaw");
-    fill.style.width = "100%"; jaw.style.left = "100%";
+    const fill = el("div", "fill"), jaw = el("div", "jaw"), start = pct(from) + "%";
+    fill.style.width = start; jaw.style.left = start;
     requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = pct(target) + "%"; jaw.style.left = pct(target) + "%"; }));
     cal.append(fill, jaw);
+    if (up) { const now = el("div", "now"); now.style.left = start; cal.append(now); }
   }
   cal.setAttribute("role", "img");
-  cal.setAttribute("aria-label", target ? `${size(base)} wird ${size(target)}` : `${size(base)}, Untergrenze ${size(it.floor_size)}`);
+  cal.setAttribute("aria-label", target ? `${size(from)} wird ${size(target)}` : `${size(from)}, Untergrenze ${size(it.floor_size)}`);
   const nums = el("div", "nums");
   if (target) {
-    nums.append(el("span", "", `${size(base)} → ${size(target)}`));
-    nums.append(el("strong", "", `−${nf(100 * (base - target) / base, 0)} % · ${size(base - target)}`));
+    nums.append(el("span", "", `${size(from)} → ${size(target)}` + (up && it.cand && !done ? ` · ${it.cand.quality || ""}` : "")));
+    nums.append(el("strong", "", target < from ? `−${nf(100 * (from - target) / from, 0)} % · ${size(from - target)}` : `+${size(target - from)}`));
   } else {
-    nums.append(el("span", "", `${size(base)} · ${nf(it.kbps / 1000)} Mbit/s`));
-    nums.append(el("span", "", it.floor_size ? `Untergrenze ${size(it.floor_size)}` : ""));
+    nums.append(el("span", "", up ? "unter der Zielauflösung" : `${nf(it.kbps / 1000)} Mbit/s`));
+    nums.append(el("span", "", !up && it.floor_size ? `Untergrenze ${size(it.floor_size)}` : ""));
   }
   wrap.append(cal, nums);
   return wrap;
@@ -93,6 +95,7 @@ function row(it) {
   head.append(el("h2", "", it.title));
   const meta = el("div", "meta");
   meta.append(el("span", "st " + it.state, STATE[it.state] || it.state));
+  if (it.kind === "upgrade") meta.append(el("span", "st up", "aufwerten"));
   meta.append([it.system === "radarr" ? "Film" : "Staffel", it.quality, it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
     .filter(Boolean).join(" · "));
   head.append(meta);
@@ -113,7 +116,10 @@ function row(it) {
   if (it.state !== "geladen" && !["importiert", "warnung", "ausgeschlossen"].includes(it.state)) act("Suchen", "search");
   if (!["geladen", "ausgeschlossen", "importiert", "warnung"].includes(it.state)) act("Ausschließen", "exclude");
   if (["ausgeschlossen", "fehler", "warnung", "importiert"].includes(it.state)) act("Zurücksetzen", "reset");
-  li.append(head, caliper(it), acts);
+  const [num, unit] = size(it.cur_size).split(" ");
+  const sz = el("div", "size", num + " " + unit);
+  sz.append(el("small", "", it.kbps ? nf(it.kbps / 1000) + " Mbit/s" : ""));
+  li.append(head, sz, caliper(it), acts);
   if (it.rejected && it.rejected.length && ["kein_treffer", "vorschlag"].includes(it.state)) {
     const d = el("details", "why"); d.append(el("summary", "", `${it.rejected.length} verworfene Releases`));
     const ul = el("ul");
@@ -124,7 +130,7 @@ function row(it) {
 }
 
 async function loadItems() {
-  const p = new URLSearchParams({ state: filter, system: $("#fSystem").value, q: $("#fQ").value.trim() });
+  const p = new URLSearchParams({ state: filter, system: $("#fSystem").value, q: $("#fQ").value.trim(), sort: $("#fSort").value });
   const items = await api("/items?" + p);
   const list = $("#list"); list.innerHTML = "";
   items.forEach(it => list.append(row(it)));
@@ -177,7 +183,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
 });
 $("#btnRun").onclick = () => api("/run", { method: "POST" }).then(loadStatus).catch(e => toast(e.message));
 $("#btnScan").onclick = () => api("/run?scan_only=true", { method: "POST" }).then(() => { filter = "offen"; return loadStatus(); }).catch(e => toast(e.message));
-$("#fSystem").onchange = () => loadItems();
+$("#fSystem").onchange = $("#fSort").onchange = () => loadItems();
 $("#fQ").oninput = () => { clearTimeout(loadItems.t); loadItems.t = setTimeout(loadItems, 250); };
 $("#form").onsubmit = async ev => {
   ev.preventDefault(); const res = $("#saveRes");

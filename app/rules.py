@@ -165,6 +165,47 @@ def choose(releases, ctx, cfg):
     return (ok[0] if ok else None), why
 
 
+def choose_upgrade(releases, ctx, cfg):
+    """Aufwerten: kleinstes Release in der Zielauflösung innerhalb des gewählten Größenbereichs.
+
+    ctx zusätzlich: episodes (Anzahl Folgen, 1 bei Filmen). Der Größenbereich gilt je Film bzw. je Folge.
+    """
+    n = max(int(ctx.get("episodes") or 1), 1)
+    key = "upgrade_ep" if ctx.get("season") is not None else "upgrade"
+    lo, hi = cfg[key + "_min_gb"] * n * 1024 ** 3, cfg[key + "_max_gb"] * n * 1024 ** 3
+    target = cfg["upgrade_target"]
+    ok, why = [], []
+    for r in releases:
+        title = r.get("title") or "?"
+        size = int(r.get("size") or 0)
+        q = quality_of(r)
+        checks = [
+            (ctx.get("season") is None or (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]),
+             "kein Staffelpaket dieser Staffel"),
+            (q["resolution"] and res_bucket(q["resolution"]) == target, f"nicht die Zielauflösung ({q['name']})"),
+            (source_rank(q["source"]) >= 2, f"Quelle unter WEB-DL ({q['name']})"),
+            (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
+            (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
+            (size > 0, "Größe unbekannt"),
+            (size <= hi, "über dem Größenbereich"),
+            (size >= lo, "unter dem Größenbereich"),
+            (size >= floor_bytes(ctx["runtime_sec"], int(target), codec_of(title), cfg.get("floors")),
+             f"unter Mindestbitrate ({codec_of(title)})"),
+            (r.get("protocol") != "torrent" or int(r.get("seeders") or 0) >= cfg["min_seeders"], "zu wenige Seeder"),
+        ]
+        stage, reason = next(((i, text) for i, (passed, text) in enumerate(checks) if not passed), (len(checks), None))
+        if reason is None:
+            blocked = blocking_rejections(r)
+            if blocked:
+                reason = "abgelehnt: " + blocked[0]
+        if reason:
+            why.append({"title": title, "size": size, "reason": reason, "stage": stage})
+        else:
+            ok.append(r)
+    ok.sort(key=lambda r: (int(r["size"]), 0 if r.get("protocol") == "usenet" else 1))
+    return (ok[0] if ok else None), why
+
+
 def summarize(why):
     """'12× Sprache passt nicht, 9× andere Auflösung': Klammerzusätze zusammengefasst, häufigste zuerst."""
     counts = {}

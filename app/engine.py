@@ -26,27 +26,47 @@ def _resolution(quality_res, media_res):
     return 2160 if width >= 3000 else 1080 if width >= 1700 else 720 if width >= 1100 else 480
 
 
-def _skip_reason(size, runtime, resolution, tagged, cfg):
+def _classify(size, runtime, resolution, tagged, cfg, complete=True):
+    """(Art, Grund fürs Auslassen). Art 'upgrade' = unter der Zielauflösung und Aufwerten ist eingeschaltet."""
+    if not complete:
+        return "shrink", "Staffel unvollständig"
     if tagged:
-        return f"Tag {cfg['exclude_tag']}"
+        return "shrink", f"Tag {cfg['exclude_tag']}"
     if runtime <= 0:
-        return "Laufzeit unbekannt"
+        return "shrink", "Laufzeit unbekannt"
+    if cfg["upgrade_enabled"] and resolution and int(rules.res_bucket(resolution)) < int(cfg["upgrade_target"]):
+        return "upgrade", ""
+    if not resolution:
+        return "shrink", "Auflösung unbekannt"
     if cfg["skip_2160"] and rules.res_bucket(resolution) == "2160":
-        return "4K ausgenommen"
+        return "shrink", "4K ausgenommen"
     if size < cfg["min_size_gb"] * GB:
-        return "unter Mindestgröße"
+        return "shrink", "unter Mindestgröße"
     if size * (1 - cfg["min_savings_pct"] / 100) < rules.lowest_floor_bytes(runtime, resolution, cfg["floors"]):
-        return "schon nah an der Mindestbitrate"
-    return ""
+        return "shrink", "schon nah an der Mindestbitrate"
+    return "shrink", ""
 
 
-def _store_scan(system, ref, title, size, q, resolution, codec, runtime, tagged, cfg, complete=True):
-    reason = _skip_reason(size, runtime, resolution or 480, tagged, cfg) if complete else "Staffel unvollständig"
+def _store_scan(system, ref, title, size, q, resolution, codec, runtime, tagged, cfg, complete=True, episodes=1):
+    kind, reason = _classify(size, runtime, resolution, tagged, cfg, complete)
     db.upsert_item(system, ref, title=title, cur_size=size, quality=q.get("name", ""), quality_id=q.get("id"),
                    resolution=resolution, codec=codec, runtime_sec=runtime, source=q.get("source") or "",
                    floor_size=rules.lowest_floor_bytes(runtime, resolution or 1080, cfg["floors"]) if runtime else 0,
-                   kbps=int(size * 8 / runtime / 1000) if runtime else 0,
+                   kbps=int(size * 8 / runtime / 1000) if runtime else 0, kind=kind, episodes=episodes,
                    eligible=0 if reason else 1, skip_reason=reason)
+
+
+def _season_info(files, fallback_runtime):
+    """Kennzahlen einer Staffel aus ihren Episodendateien; maßgeblich ist die häufigste Qualitätsstufe."""
+    top = Counter(rules.quality_of(f)["id"] for f in files).most_common(1)[0][0]
+    ref_file = next(f for f in files if rules.quality_of(f)["id"] == top)
+    q = rules.quality_of(ref_file)
+    mi = ref_file.get("mediaInfo") or {}
+    runtimes = [rules.parse_runtime((f.get("mediaInfo") or {}).get("runTime")) for f in files]
+    return {"q": q, "resolution": _resolution(q["resolution"], mi.get("resolution")),
+            "codec": rules.codec_of(mi.get("videoCodec")),
+            "runtime": sum(runtimes) if all(runtimes) else fallback_runtime,
+            "size": sum(int(f.get("size") or 0) for f in files), "langs": _lang_names(ref_file)}
 
 
 def scan(system, cfg):
@@ -69,20 +89,37 @@ def scan(system, cfg):
     else:
         known = {i["ref"]: i for i in db.items("system='sonarr'")}
         for s in arr.get("sonarr", "/series"):
-            for season in s.get("seasons") or []:
-                st = season.get("statistics") or {}
-                n = int(st.get("episodeFileCount") or 0)
-                if not season.get("seasonNumber") or not n:
-                    continue
+            seasons = [x for x in s.get("seasons") or []
+                       if x.get("seasonNumber") and int((x.get("statistics") or {}).get("episodeFileCount") or 0)]
+            # Episodendateien nur holen, wenn eine Staffel neu ist oder sich ihre Größe geändert hat
+            stale = [x for x in seasons if not (known.get(f"{s['id']}:{x['seasonNumber']}") or {}).get("resolution")
+                     or known[f"{s['id']}:{x['seasonNumber']}"]["cur_size"] != int(x["statistics"].get("sizeOnDisk") or 0)]
+            by_season = {}
+            if stale:
+                STATUS["step"] = f"Einlesen: {s.get('title', '?')}"
+                try:
+                    for f in arr.get("sonarr", "/episodefile", seriesId=s["id"]):
+                        by_season.setdefault(f.get("seasonNumber"), []).append(f)
+                except arr.ArrError as e:
+                    db.log("warn", "sonarr", s.get("title", "?"), f"Episodendateien: {e}")
+            for season in seasons:
+                st = season["statistics"]
+                n = int(st["episodeFileCount"])
                 ref = f"{s['id']}:{season['seasonNumber']}"
                 seen.add(ref)
                 old = known.get(ref) or {}
+                fallback = int(s.get("runtime") or 0) * 60 * n
+                files = by_season.get(season["seasonNumber"])
+                if files:
+                    info = _season_info(files, fallback)
+                else:
+                    info = {"q": {"name": old.get("quality", ""), "id": old.get("quality_id"),
+                                  "source": old.get("source", "")}, "resolution": old.get("resolution") or 0,
+                            "codec": old.get("codec") or "", "runtime": old.get("runtime_sec") or fallback}
                 _store_scan("sonarr", ref, f"{s.get('title', '?')} – Staffel {season['seasonNumber']}",
-                            int(st.get("sizeOnDisk") or 0),
-                            {"name": old.get("quality", ""), "id": old.get("quality_id"), "source": old.get("source", "")},
-                            old.get("resolution") or 0, old.get("codec") or "",
-                            int(s.get("runtime") or 0) * 60 * n, tag in (s.get("tags") or []), cfg,
-                            complete=n >= int(st.get("totalEpisodeCount") or 0))
+                            int(st.get("sizeOnDisk") or 0), info["q"], info["resolution"], info["codec"],
+                            info["runtime"], tag in (s.get("tags") or []), cfg,
+                            complete=n >= int(st.get("totalEpisodeCount") or 0), episodes=n)
     for it in db.items("system=?", (system,)):
         if it["ref"] not in seen and it["state"] in OPEN:
             db.conn().execute("DELETE FROM items WHERE id=?", (it["id"],))
@@ -102,53 +139,48 @@ def _lang_names(obj):
 
 
 def _prepare(item, cfg):
-    """Aktuellen Stand genau holen. Gibt den Kontext für rules.choose zurück oder None, wenn nichts zu tun ist."""
+    """Aktuellen Stand genau holen. Gibt den Kontext für die Auswahl zurück oder None, wenn nichts zu tun ist."""
     if item["system"] == "radarr":
         m = arr.get("radarr", f"/movie/{item['ref']}")
         f = m.get("movieFile") or {}
-        ctx = {"cur_size": int(f.get("size") or 0), "quality_id": item["quality_id"],
+        ctx = {"cur_size": int(f.get("size") or 0), "quality_id": item["quality_id"], "kind": item["kind"],
                "resolution": item["resolution"], "runtime_sec": item["runtime_sec"], "source": item["source"],
-               "langs": _lang_names(f), "files": [f.get("id")], "params": {"movieId": int(item["ref"])}}
-        return ctx if f else None
+               "langs": _lang_names(f), "files": [f.get("id")], "episodes": 1,
+               "params": {"movieId": int(item["ref"])}}
+        return ctx if f and item["eligible"] else None
     sid, season, files = _season_files(item)
     if not files:
         return None
-    top = Counter(rules.quality_of(f)["id"] for f in files).most_common(1)[0][0]
-    ref_file = next(f for f in files if rules.quality_of(f)["id"] == top)
-    q = rules.quality_of(ref_file)
-    mi = ref_file.get("mediaInfo") or {}
-    resolution = _resolution(q["resolution"], mi.get("resolution"))
-    runtimes = [rules.parse_runtime((f.get("mediaInfo") or {}).get("runTime")) for f in files]
-    runtime = sum(runtimes) if all(runtimes) else item["runtime_sec"]
-    size = sum(int(f.get("size") or 0) for f in files)
-    reason = _skip_reason(size, runtime, resolution, False, cfg)
-    db.update_item(item["id"], cur_size=size, quality=q["name"], quality_id=q["id"], resolution=resolution,
-                   source=q["source"], codec=rules.codec_of(mi.get("videoCodec")), runtime_sec=runtime,
-                   floor_size=rules.lowest_floor_bytes(runtime, resolution, cfg["floors"]) if runtime else 0,
+    info = _season_info(files, item["runtime_sec"])
+    q, runtime, size = info["q"], info["runtime"], info["size"]
+    kind, reason = _classify(size, runtime, info["resolution"], False, cfg)
+    db.update_item(item["id"], cur_size=size, quality=q["name"], quality_id=q["id"], resolution=info["resolution"],
+                   source=q["source"], codec=info["codec"], runtime_sec=runtime, kind=kind, episodes=len(files),
+                   floor_size=rules.lowest_floor_bytes(runtime, info["resolution"] or 1080, cfg["floors"]) if runtime else 0,
                    kbps=int(size * 8 / runtime / 1000) if runtime else 0,
                    eligible=0 if reason else 1, skip_reason=reason)
     if reason:
         return None
-    return {"cur_size": size, "quality_id": q["id"], "resolution": resolution, "runtime_sec": runtime,
-            "source": q["source"], "langs": _lang_names(ref_file), "season": season, "files": [f["id"] for f in files],
-            "params": {"seriesId": sid, "seasonNumber": season}}
+    return {"cur_size": size, "quality_id": q["id"], "resolution": info["resolution"], "runtime_sec": runtime,
+            "source": q["source"], "kind": kind, "langs": info["langs"], "season": season, "episodes": len(files),
+            "files": [f["id"] for f in files], "params": {"seriesId": sid, "seasonNumber": season}}
 
 
 def search(item, cfg):
     """Sucht Ersatz. Rückgabe: (Kontext, Release oder None)."""
     ctx = _prepare(item, cfg)
     if ctx is None:
-        db.update_item(item["id"], state="neu", cand="", note="aktuell nichts zu verkleinern")
+        db.update_item(item["id"], state="neu", cand="", note="aktuell nichts zu tun")
         return None, None
     found = arr.releases(item["system"], **ctx["params"])
-    best, why = rules.choose(found, ctx, cfg)
+    best, why = (rules.choose_upgrade if ctx["kind"] == "upgrade" else rules.choose)(found, ctx, cfg)
     summary = rules.summarize(why)
     why.sort(key=lambda w: (-w["stage"], -w["size"]))      # Beinahe-Treffer zuerst
     cand = ""
     if best:
         cand = json.dumps({"guid": best["guid"], "indexerId": best["indexerId"], "indexer": best.get("indexer", ""),
                            "title": best["title"], "size": int(best["size"]), "protocol": best.get("protocol", ""),
-                           "codec": rules.codec_of(best["title"])})
+                           "codec": rules.codec_of(best["title"]), "quality": rules.quality_of(best)["name"]})
     db.update_item(item["id"], state="vorschlag" if best else "kein_treffer", cand=cand, last_search=time.time(),
                    rejected=json.dumps(why[:12]), note=f"{len(found)} Releases geprüft" + (f": {summary}" if summary else ""))
     return ctx, best
@@ -171,7 +203,8 @@ def grab(item, cfg, ctx=None, release=None):
                    old_size=ctx["cur_size"], old_files=json.dumps(ctx["files"]), new_size=0, saved=0,
                    note="an den Download-Client übergeben")
     db.log("info", system, item["title"],
-           f"Geladen: {release['title']} ({release['size'] / GB:.1f} GB statt {ctx['cur_size'] / GB:.1f} GB)")
+           f"{'Aufwerten' if ctx['kind'] == 'upgrade' else 'Verkleinern'}: {release['title']} "
+           f"({release['size'] / GB:.1f} GB statt {ctx['cur_size'] / GB:.1f} GB)")
 
 
 # ---------- Nachverfolgen ----------
@@ -194,20 +227,29 @@ def _german_audio(files):
 def _finish(item, files, cfg):
     new_size = sum(int(f.get("size") or 0) for f in files)
     saved = item["old_size"] - new_size
+    upgrade = item["kind"] == "upgrade"
     problems = []
-    if saved <= 0:
+    mi = files[0].get("mediaInfo") or {}
+    q = rules.quality_of(files[0])
+    resolution = _resolution(q["resolution"], mi.get("resolution")) or item["resolution"]
+    if upgrade:
+        if int(rules.res_bucket(resolution)) < int(cfg["upgrade_target"]):
+            problems.append("Zielauflösung nicht erreicht")
+    elif saved <= 0:
         problems.append("neue Datei ist nicht kleiner")
-    codec = rules.codec_of((files[0].get("mediaInfo") or {}).get("videoCodec"))
-    if new_size < 0.9 * rules.floor_bytes(item["runtime_sec"], item["resolution"], codec, cfg["floors"]):
+    codec = rules.codec_of(mi.get("videoCodec"))
+    if new_size < 0.9 * rules.floor_bytes(item["runtime_sec"], resolution, codec, cfg["floors"]):
         problems.append("liegt unter der Mindestbitrate")
     if cfg["language_mode"] == "german" and _german_audio(files) is False:
         problems.append("keine deutsche Tonspur erkannt")
     state = "warnung" if problems else "importiert"
     note = ("Bitte prüfen: " + ", ".join(problems) + ". Die alte Datei liegt im Papierkorb."
-            if problems else "ersetzt") + (" (Import erzwungen)" if item["forced"] else "")
-    db.update_item(item["id"], state=state, new_size=new_size, saved=saved, cur_size=new_size, note=note)
+            if problems else ("aufgewertet auf " + q["name"] if upgrade else "ersetzt")) \
+        + (" (Import erzwungen)" if item["forced"] else "")
+    db.update_item(item["id"], state=state, new_size=new_size, saved=saved, cur_size=new_size, note=note,
+                   quality=q["name"], resolution=resolution, codec=codec)
     db.log("warn" if problems else "ok", item["system"], item["title"],
-           f"{note} – {saved / GB:.1f} GB gespart" if saved > 0 else note)
+           f"{note} – {abs(saved) / GB:.1f} GB {'gespart' if saved > 0 else 'mehr'}")
 
 
 def _force_import(item, download_id):
@@ -294,12 +336,19 @@ def track_all(cfg):
 # ---------- Lauf ----------
 
 def candidates(cfg, limit):
-    """Reihenfolge: offene Vorschläge zuerst (nur außerhalb des Testlaufs), dann nach größtem Abstand zur Mindestbitrate."""
+    """Offene Vorschläge zuerst (nur außerhalb des Testlaufs). Verkleinern nach größtem Abstand zur Mindestbitrate,
+    Aufwerten nach niedrigster Auflösung; ist Aufwerten an, bekommt es die Hälfte der Suchen."""
     cutoff = time.time() - cfg["cooldown_days"] * 86400
     states = "state='neu'" if cfg["dry_run"] else "state IN ('neu','vorschlag')"
-    return db.items(f"eligible=1 AND ({states} OR (state IN ('kein_treffer','fehler') AND last_search < ?))",
-                    (cutoff,), "state='vorschlag' DESC, CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC "
-                    "LIMIT %d" % int(limit))
+    where = f"eligible=1 AND kind=? AND ({states} OR (state IN ('kein_treffer','fehler') AND last_search < ?))"
+    ups = db.items(where, ("upgrade", cutoff), "state='vorschlag' DESC, resolution, cur_size LIMIT %d"
+                   % (int(limit) // 2)) if cfg["upgrade_enabled"] else []
+    shr = db.items(where, ("shrink", cutoff), "state='vorschlag' DESC, CAST(cur_size AS REAL) / MAX(floor_size, 1) DESC "
+                   "LIMIT %d" % (int(limit) - len(ups)))
+    out = []                                    # abwechselnd, damit die Download-Grenze keine Art aushungert
+    for i in range(max(len(ups), len(shr))):
+        out += shr[i:i + 1] + ups[i:i + 1]
+    return out
 
 
 def run(scan_only=False):
