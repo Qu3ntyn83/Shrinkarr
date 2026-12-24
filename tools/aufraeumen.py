@@ -48,9 +48,17 @@ def keep(p, t):
 def sample(size, t):
     """Sonarr verwaltet für die Folge nur das Sample; die 'verwaiste' Datei ist die echte Folge."""
     return "sample" in (t.get("relativePath") or "").lower() or (t.get("size", 0) < 200 * 1024 ** 2 and size > 3 * t.get("size", 0))
+RES = re.compile(r"(?<!\d)(2160|1080|720|576|480)[pi]", re.I)
+def res(text):
+    m = RES.search(text or ""); return int(m.group(1)) if m else 0
+def better(p, t):
+    """Altdatei ist laut Name höher aufgelöst als die verwaltete: nicht wegräumen, erst ansehen."""
+    mine = (((t.get("quality") or {}).get("quality") or {}).get("resolution")) or res(t.get("relativePath"))
+    old = res(os.path.basename(p)) or res(os.path.basename(os.path.dirname(p)))
+    return bool(old and mine and old > mine)
 FIX, ALL = os.environ.get("REPARIEREN") == "ja", os.environ.get("ALLE") == "ja"
 pending = []
-moved = same = total = kept = samples = 0
+moved = same = total = kept = samples = higher = 0
 log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
 for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
     if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
@@ -85,6 +93,11 @@ for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
                 print(f"  BEHALTEN (deutsch) {size / G:5.1f} GB  {os.path.basename(p)}\n        verwaltet: "
                       f"{(t.get('mediaInfo') or {}).get('audioLanguages')}  {t.get('relativePath')}")
             continue
+        if better(p, t):
+            higher += 1
+            if ONLY and not GO:
+                print(f"  BEHALTEN (höher aufgelöst) {size / G:5.1f} GB  {os.path.basename(p)}\n        verwaltet: {t.get('size', 0) / G:5.1f} GB  {t.get('relativePath')}")
+            continue
         if ONLY and not GO:
             print(f"     {size / G:5.1f} GB  {p[len(BASE) + 1 + len(key) + 1:]}\n        verwaltet: {t.get('size', 0) / G:5.1f} GB  {t.get('relativePath')}")
         if GO and os.path.isfile(p):
@@ -114,4 +127,5 @@ print(f"Summe: {total / G:.0f} GB, davon bytegleiche Dateien: {same}")
 print(f"Laut Bericht verwaist, von Sonarr inzwischen selbst verwaltet (übersprungen): {managed} Dateien")
 print(f"Nicht angefasst, weil echte Folge und Sonarr nur das Sample verwaltet: {samples} Dateien")
 print(f"Nicht angefasst, weil deutsch und die verwaltete Datei nicht: {kept} Dateien (gehören importiert statt weggeräumt)")
+print(f"Nicht angefasst, weil höher aufgelöst als die verwaltete Datei: {higher} Dateien")
 print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
