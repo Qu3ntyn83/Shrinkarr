@@ -321,6 +321,77 @@ def test_english_only_season_prefers_german_and_mixed_season_requires_it(fresh):
     assert json.loads(by_title()["Dark – Staffel 1"]["cand"])["guid"] == "s1"
 
 
+def _english(files):
+    for f in files:
+        f["languages"] = [mock_arr.EN]
+        f["mediaInfo"]["audioLanguages"] = "eng"
+
+
+def _ep_rel(ep, gb=2.0, german=True, guid=None):
+    title = f"Dark.S01E{ep:02d}.{'German.DL.' if german else ''}1080p.WEB.x265-GRP"
+    return mock_arr.rel(guid or f"e{ep}{'g' if german else 'x'}", title, gb, quality=mock_arr.WEBDL, rejections=(),
+                        fullSeason=False, seasonNumber=1, episodeNumbers=[ep], langs=(mock_arr.DE,) if german else (mock_arr.EN,))
+
+
+def test_german_fix_mixed_season_episode_by_episode(fresh):
+    s1 = [f for f in mock_arr.S["epfiles"] if f["seasonNumber"] == 1]
+    _english(s1[7:])                                            # Folgen 8, 9, 10 ohne Deutsch
+    mock_arr.S["episode_rel"] = {1008: [_ep_rel(8), _ep_rel(8, 1.0, german=False)],
+                                 1009: [_ep_rel(9, 30.0), _ep_rel(9, 2.5, guid="e9ok")],     # 30 GB über der Grenze
+                                 1010: [_ep_rel(10, german=False)]}                           # nichts Deutsches
+    db.save_settings({"radarr_url": "", "german_enabled": True, "dry_run": False})
+    engine.run()
+    dark = by_title()["Dark – Staffel 1"]
+    assert dark["kind"] == "german" and dark["foreign_n"] == 3 and dark["state"] == "geladen"
+    st = httpx.get(MOCK + "/_state").json()
+    assert sorted(st["grabs"]) == ["e8g", "e9ok"] and st["searches"] == 3       # je Folge eine Suche, kein Staffelpaket
+    assert json.loads(dark["old_files"]) == [s1[7]["id"], s1[8]["id"]]
+    httpx.post(MOCK + "/_advance")
+    engine.track_all(db.settings())
+    dark = by_title()["Dark – Staffel 1"]
+    assert dark["state"] == "kein_treffer" and dark["foreign_n"] == 1 and "1 Folge(n) weiter ohne" in dark["note"]
+    files = [f for f in mock_arr.S["epfiles"] if f["seasonNumber"] == 1]
+    assert sum(f["mediaInfo"]["audioLanguages"] == "eng" for f in files) == 1 and len(files) == 10
+    engine.run()                                                # Abklingzeit: keine neue Suche für Folge 10
+    assert httpx.get(MOCK + "/_state").json()["searches"] == 3
+
+
+def test_german_fix_whole_season_uses_pack_and_budget_carries_over(fresh):
+    s1 = [f for f in mock_arr.S["epfiles"] if f["seasonNumber"] == 1]
+    _english(s1)
+    db.save_settings({"radarr_url": "", "german_enabled": True})
+    engine.run()
+    dark = by_title()["Dark – Staffel 1"]
+    assert dark["kind"] == "german" and json.loads(dark["cand"])["guid"] == "s1"    # deutsches Staffelpaket
+    assert httpx.get(MOCK + "/_state").json()["searches"] == 1
+    # ohne deutsches Staffelpaket: folgenweise, aber nur so weit das Suchkontingent reicht
+    mock_arr.S["series_rel"] = [r for r in mock_arr.S["series_rel"] if r["guid"] != "s1"]
+    mock_arr.S["episode_rel"] = {1000 + n: [_ep_rel(n)] for n in range(1, 11)}
+    db.save_settings({"max_searches": 4})
+    db.conn().execute("UPDATE items SET state='neu', last_search=0, cand=''")
+    engine.run()
+    cand = json.loads(by_title()["Dark – Staffel 1"]["cand"])
+    assert len(cand["multi"]) == 3 and cand["unsearched"] == 7                   # 1 Staffelsuche + 3 Folgen = 4
+    assert httpx.get(MOCK + "/_state").json()["searches"] == 1 + 4
+
+
+def test_german_fix_movie_and_opt_out(fresh):
+    m = mock_arr.S["movies"][1]["movieFile"]
+    m["languages"], m["mediaInfo"]["audioLanguages"] = [mock_arr.EN], "eng"
+    db.save_settings({"sonarr_url": "", "german_enabled": True, "language_mode": "keep", "prefer_german": False})
+    engine.run()
+    dune = by_title()["Dune (2021)"]
+    assert dune["kind"] == "german" and json.loads(dune["cand"])["guid"] == "d4"     # kleinstes German.DL, nicht d2 (englisch)
+    db.save_settings({"german_movies": False})
+    engine.run()
+    assert by_title()["Dune (2021)"]["kind"] == "shrink"
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as c:
+        assert c.get("/api/status").json()["foreign_titles"] == 1
+        assert [i["title"] for i in c.get("/api/items?state=deutsch").json()] == []      # Dune ist Vorschlag, nicht offen
+
+
 def test_missing_recycle_bin_blocks_only_that_system(fresh):
     db.save_settings({"dry_run": False, "max_grabs": 10, "max_active": 10})
     mock_arr.S["recycle"] = "/x"

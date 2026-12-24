@@ -167,6 +167,17 @@ def compat_checks(title, ctx, cfg, target_bucket):
     ]
 
 
+def scope_check(r, ctx):
+    """Film: alles. Staffel: nur Staffelpakete dieser Staffel. Einzelfolge (ctx['episode']): nur genau diese Folge."""
+    if ctx.get("season") is None:
+        return True, ""
+    if ctx.get("episode") is None:
+        return bool(r.get("fullSeason")) and r.get("seasonNumber") == ctx["season"], "kein Staffelpaket dieser Staffel"
+    numbers = r.get("mappedEpisodeNumbers") or r.get("episodeNumbers")
+    return (not r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]
+            and (numbers is None or list(numbers) == [ctx["episode"]])), "nicht genau diese Folge"
+
+
 def _smallest(ok, cfg):
     """Kleinstes zulässiges Release; mit 'Deutsch bevorzugen' gewinnt ein deutsches auch gegen ein kleineres fremdsprachiges."""
     ok.sort(key=lambda r: (0 if not cfg.get("prefer_german") or has_german(r) else 1, int(r["size"]),
@@ -191,8 +202,7 @@ def choose(releases, ctx, cfg):
         q = quality_of(r)
         same_res = q["resolution"] and res_bucket(q["resolution"]) == res_bucket(ctx["resolution"])
         checks = [
-            (ctx.get("season") is None or (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]),
-             "kein Staffelpaket dieser Staffel"),
+            scope_check(r, ctx),
             (mode != "same_quality" or q["id"] == ctx["quality_id"], f"andere Qualitätsstufe ({q['name']})"),
             (mode == "same_quality" or same_res, f"andere Auflösung ({q['name']})"),
             (mode != "same_tier" or source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})"),
@@ -219,7 +229,7 @@ def choose(releases, ctx, cfg):
     return _smallest(ok, cfg), why
 
 
-def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=False):
+def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=False, lang_check=None):
     """Kleinstes Release in der Zielauflösung zwischen lo und hi Byte. Gemeinsame Basis für Aufwerten und Codec-Ersatz."""
     if no_av1:
         cfg = dict(cfg, allow_av1=False)
@@ -229,11 +239,11 @@ def _choose_in_range(releases, ctx, cfg, target, lo, hi, quality_checks, no_av1=
         size = int(r.get("size") or 0)
         q = quality_of(r)
         checks = [
-            (ctx.get("season") is None or (r.get("fullSeason") and r.get("seasonNumber") == ctx["season"]),
-             "kein Staffelpaket dieser Staffel"),
+            scope_check(r, ctx),
             *quality_checks(q),
             (r.get("downloadAllowed") is not False, "Download nicht erlaubt"),
-            (language_ok(r, cfg["language_mode"], ctx.get("langs") or ()), "Sprache passt nicht"),
+            ((lang_check or (lambda rel: language_ok(rel, cfg["language_mode"], ctx.get("langs") or ())))(r),
+             "Sprache passt nicht"),
             *compat_checks(title, ctx, cfg, target),
             (size > 0, "Größe unbekannt"),
             (size <= hi, "über dem Größenbereich"),
@@ -277,6 +287,26 @@ def choose_recode(releases, ctx, cfg):
     return _choose_in_range(releases, ctx, cfg, target, 0, cfg[key + "_max_gb"] * n * 1024 ** 3, lambda q: [
         (q["resolution"] and res_bucket(q["resolution"]) == target, f"andere Auflösung ({q['name']})"),
         (source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})")], no_av1=True)
+
+
+def choose_german(releases, ctx, cfg):
+    """Deutsch nachziehen: kleinstes Release mit deutscher Tonspur in gleicher Auflösung bis zur Obergrenze.
+    Im Modus 'Sprachen erhalten' muss der vorhandene Originalton zusätzlich erhalten bleiben (DL)."""
+    n, key = _range(ctx, cfg, "german")
+    target = res_bucket(ctx["resolution"])
+    need = tuple(set(ctx.get("langs") or ()) | {"German"})
+
+    def lang(rel):
+        return has_german(rel) and (cfg["language_mode"] != "keep" or language_ok(rel, "keep", need))
+    return _choose_in_range(releases, ctx, cfg, target, 0, cfg[key + "_max_gb"] * n * 1024 ** 3, lambda q: [
+        (q["resolution"] and res_bucket(q["resolution"]) == target, f"andere Auflösung ({q['name']})"),
+        (source_ok(ctx.get("source") or "", q["source"]), f"schlechtere Quelle ({q['name']})")], lang_check=lang)
+
+
+def lacks_german(file):
+    """True nur, wenn die Tonsprachen bekannt sind und Deutsch fehlt."""
+    langs = audio_langs(file)
+    return bool(langs) and "German" not in langs
 
 
 def summarize(why):

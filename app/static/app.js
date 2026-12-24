@@ -4,7 +4,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const GB = 1024 ** 3;
 const nf = (n, d = 1) => n.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
 const size = b => b >= 1024 * GB ? nf(b / 1024 / GB, 2) + " TB" : b >= GB ? nf(b / GB) + " GB" : nf(b / 1024 ** 2, 0) + " MB";
-const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"], ["aufwerten", "Aufwerten"], ["av1", "AV1"],
+const FILTERS = [["vorschlag", "Vorschläge"], ["geladen", "Unterwegs"], ["fertig", "Ersetzt"], ["offen", "Offen"], ["deutsch", "Ohne Deutsch"], ["aufwerten", "Aufwerten"], ["av1", "AV1"],
   ["kein_treffer", "Kein Treffer"], ["fehler", "Fehler"], ["ruht", "Nichts zu holen"], ["ausgeschlossen", "Ausgeschlossen"]];
 const STATE = { neu: "offen", kein_treffer: "kein Treffer", vorschlag: "Vorschlag", geladen: "unterwegs", importiert: "ersetzt",
   warnung: "prüfen", fehler: "Fehler", ausgeschlossen: "ausgeschlossen" };
@@ -31,6 +31,7 @@ async function loadStatus() {
   $("#saved").innerHTML = ""; $("#saved").append(num, el("small", "", unit));
   $("#savedSub").textContent = (s.before ? `${nf(100 * s.saved / s.before, 0)} % der ersetzten Titel (vorher ${size(s.before)})`
     : "noch nichts verkleinert") + (s.upgraded ? ` · ${s.upgraded} aufgewertet (+${size(s.grown)})` : "")
+    + (s.foreign_titles ? ` · ${s.foreign_titles} Titel ohne Deutsch` + (s.german_fixed ? ` (${s.german_fixed} nachgezogen)` : "") : "")
     + (s.recoded ? ` · ${s.recoded}× AV1 ersetzt (${s.recode_grown >= 0 ? "+" : "−"}${size(Math.abs(s.recode_grown))})` : "");
   $("#fLib").textContent = size(s.library);
   $("#fEl").textContent = `${s.eligible} von ${s.titles}`;
@@ -46,7 +47,7 @@ async function loadStatus() {
   $("#runInfo").textContent = s.running ? s.step : !(s.configured.radarr || s.configured.sonarr)
     ? "Zuerst unter Einstellungen Radarr oder Sonarr eintragen." : `${next} ${last}`;
   $("#ver").textContent = "Shrinkarr " + s.version;
-  const n = { vorschlag: c.vorschlag, geladen: c.geladen, fertig: (c.importiert || 0) + (c.warnung || 0), kein_treffer: c.kein_treffer,
+  const n = { deutsch: s.foreign_titles, vorschlag: c.vorschlag, geladen: c.geladen, fertig: (c.importiert || 0) + (c.warnung || 0), kein_treffer: c.kein_treffer,
     fehler: c.fehler, ausgeschlossen: c.ausgeschlossen };
   const chips = $("#chips"); chips.innerHTML = "";
   for (const [key, label] of FILTERS) {
@@ -83,7 +84,7 @@ function caliper(it) {
     nums.append(el("span", "", `${size(from)} → ${size(target)}` + (up && it.cand && !done ? ` · ${it.cand.quality || ""}` : "")));
     nums.append(el("strong", "", target < from ? `−${nf(100 * (from - target) / from, 0)} % · ${size(from - target)}` : `+${size(target - from)}`));
   } else {
-    nums.append(el("span", "", it.kind === "upgrade" ? "unter der Zielauflösung" : it.kind === "recode" ? "AV1-Datei" : `${nf(it.kbps / 1000)} Mbit/s`));
+    nums.append(el("span", "", it.kind === "upgrade" ? "unter der Zielauflösung" : it.kind === "recode" ? "AV1-Datei" : it.kind === "german" ? "ohne deutsche Tonspur" : `${nf(it.kbps / 1000)} Mbit/s`));
     nums.append(el("span", "", !up && it.floor_size ? `Untergrenze ${size(it.floor_size)}` : ""));
   }
   wrap.append(cal, nums);
@@ -96,8 +97,10 @@ function row(it) {
   head.append(el("h2", "", it.title));
   const meta = el("div", "meta");
   meta.append(el("span", "st " + it.state, STATE[it.state] || it.state));
-  if (it.kind !== "shrink") meta.append(el("span", "st up", it.kind === "recode" ? "AV1 ersetzen" : "aufwerten"));
-  meta.append([it.system === "radarr" ? "Film" : "Staffel", it.quality, it.resolution ? (it.resolution < 700 ? "SD" : it.resolution + "p") + " gemessen" : "", it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
+  if (it.kind !== "shrink") meta.append(el("span", "st up", { recode: "AV1 ersetzen", german: "Deutsch nachziehen" }[it.kind] || "aufwerten"));
+  else if (it.foreign_n) meta.append(el("span", "st", "ohne Deutsch"));
+  meta.append([it.system === "radarr" ? "Film" : "Staffel", it.langs ? it.langs.split(",").map(l => l.slice(0, 2).toUpperCase()).join("+") : "",
+    it.system === "sonarr" && it.foreign_n ? `${it.foreign_n} von ${it.episodes} Folgen ohne Deutsch` : "", it.quality, it.resolution ? (it.resolution < 700 ? "SD" : it.resolution + "p") + " gemessen" : "", it.codec, it.runtime_sec ? Math.round(it.runtime_sec / 60) + " min" : ""]
     .filter(Boolean).join(" · "));
   head.append(meta);
   const note = it.cand && it.state === "vorschlag" ? `${it.cand.title} (${it.cand.indexer || it.cand.protocol})`

@@ -75,10 +75,10 @@ def reset():
             rel("a5", "Avfilm.2023.German.DL.1080p.HDTV.x265-GRP", 4, quality=HDTV)],
         4: [rel("n1", "Nur.Englisch.2018.1080p.BluRay.x265-GRP", 7, langs=(EN,))],
     }
-    eps = [{"id": 500 + i, "seriesId": 10, "seasonNumber": 1, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),
+    eps = [{"id": 500 + i, "_ep": i + 1, "seriesId": 10, "seasonNumber": 1, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),
             "languages": [DE], "mediaInfo": {"videoCodec": "h264", "runTime": "50:00", "resolution": "1920x1080",
                                              "audioLanguages": "ger"}} for i in range(10)]
-    eps += [{"id": 600 + i, "seriesId": 10, "seasonNumber": 2, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),
+    eps += [{"id": 600 + i, "_ep": i + 1, "seriesId": 10, "seasonNumber": 2, "size": 6 * GB, "quality": copy.deepcopy(WEBDL),
              "languages": [DE], "mediaInfo": {"videoCodec": "h264", "runTime": "50:00"}} for i in range(4)]
     S["epfiles"] = eps
     S["series_rel"] = [
@@ -87,6 +87,7 @@ def reset():
         rel("s2", "Dark.S01E01.German.DL.1080p.WEB.x265-GRP", 1.5, quality=WEBDL, fullSeason=False, seasonNumber=1),
         rel("s3", "Dark.S01.1080p.WEB.x265-ENG", 14, quality=WEBDL, langs=(EN,), fullSeason=True, seasonNumber=1),
     ]
+    S["episode_rel"] = {}           # episodeId -> Releases für die folgenweise Suche
     S["queue"] = {"radarr": [], "sonarr": []}
     S["grabs"], S["commands"], S["searches"] = [], [], 0
     S["recycle"] = "/config/papierkorb"
@@ -140,19 +141,29 @@ def series():
 
 @app.get("/sonarr/api/v3/episodefile")
 def episodefile(seriesId: int):
-    return S["epfiles"]
+    return [{k: v for k, v in f.items() if k != "_ep"} for f in S["epfiles"]]
+
+
+@app.get("/sonarr/api/v3/episode")
+def episodes(seriesId: int, seasonNumber: int):
+    files = sorted((f for f in S["epfiles"] if f["seasonNumber"] == seasonNumber), key=lambda f: f["_ep"])
+    return [{"id": 1000 + f["_ep"], "episodeNumber": f["_ep"], "seasonNumber": seasonNumber, "episodeFileId": f["id"]}
+            for f in files]
 
 
 @app.get("/{system}/api/v3/release")
-def release(system: str, movieId: int = 0, seriesId: int = 0, seasonNumber: int = -1):
+def release(system: str, movieId: int = 0, seriesId: int = 0, seasonNumber: int = -1, episodeId: int = 0):
     S["searches"] += 1
+    if episodeId:
+        return S["episode_rel"].get(episodeId, [])
     return S["movie_rel"].get(movieId, []) if system == "radarr" else S["series_rel"]
 
 
 @app.post("/{system}/api/v3/release")
 async def grab(system: str, request: Request):
     body = await request.json()
-    pool = [r for rs in S["movie_rel"].items() for r in rs[1]] if system == "radarr" else S["series_rel"]
+    pool = [r for rs in S["movie_rel"].items() for r in rs[1]] if system == "radarr" else \
+        S["series_rel"] + [r for rs in S["episode_rel"].values() for r in rs]
     r = next((x for x in pool if x["guid"] == body["guid"]), None)
     if r is None:
         raise HTTPException(404, "Release nicht im Cache")
@@ -163,6 +174,8 @@ async def grab(system: str, request: Request):
         rec["movieId"] = next(m for m, rs in S["movie_rel"].items() if r in rs)
     else:
         rec.update(seriesId=10, seasonNumber=r["seasonNumber"])
+        if not r.get("fullSeason"):
+            rec["episodeId"] = next(e for e, rs in S["episode_rel"].items() if r in rs)
     S["queue"][system].append(rec)
     return r
 
@@ -182,11 +195,22 @@ def _import(system, rec):
                           "quality": copy.deepcopy(r["quality"]),
                           "mediaInfo": {**m["movieFile"]["mediaInfo"], "videoCodec": codec, "resolution": "1920x1080",
                                         "audioLanguages": S.get("new_audio", "ger/eng")}}
+    elif rec.get("episodeId"):          # Einzelfolge: genau eine Datei ersetzen
+        german = "german" in r["title"].lower()
+        for i, f in enumerate(S["epfiles"]):
+            if f["seasonNumber"] == rec["seasonNumber"] and f["_ep"] == rec["episodeId"] - 1000:
+                S["epfiles"][i] = {**f, "id": S["next_file"] * 100, "size": r["size"],
+                                   "languages": [DE, EN] if german else [EN],
+                                   "mediaInfo": {**f["mediaInfo"], "videoCodec": codec,
+                                                 "audioLanguages": "ger/eng" if german else "eng"}}
     else:
         old = [f for f in S["epfiles"] if f["seasonNumber"] == rec["seasonNumber"]]
         S["epfiles"] = [f for f in S["epfiles"] if f not in old] + [
             {**f, "id": S["next_file"] * 100 + i, "size": r["size"] // len(old),
-             "mediaInfo": {**f["mediaInfo"], "videoCodec": codec}} for i, f in enumerate(old)]
+             "languages": [DE, EN] if "german" in r["title"].lower() else [EN],
+             "mediaInfo": {**f["mediaInfo"], "videoCodec": codec,
+                           "audioLanguages": "ger/eng" if "german" in r["title"].lower() else "eng"}}
+            for i, f in enumerate(old)]
     S["queue"][system].remove(rec)
 
 

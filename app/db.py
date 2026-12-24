@@ -47,6 +47,11 @@ DEFAULTS = {
     "recode_enabled": False,
     "recode_max_gb": 12.0,          # je Film
     "recode_ep_max_gb": 3.0,        # je Folge
+    # Deutsch nachziehen: Filme und Folgen ohne deutsche Tonspur durch deutsche Releases ersetzen
+    "german_enabled": False,
+    "german_movies": True,          # auch Filme, nicht nur Serien
+    "german_max_gb": 15.0,          # je Film
+    "german_ep_max_gb": 4.0,        # je Folge
 }
 SECRET = ("radarr_api_key", "sonarr_api_key")
 
@@ -84,6 +89,9 @@ def init():
     if "kind" not in cols:              # ab 0.3.0
         c.execute("ALTER TABLE items ADD COLUMN kind TEXT DEFAULT 'shrink'")
         c.execute("ALTER TABLE items ADD COLUMN episodes INTEGER DEFAULT 1")
+    if "langs" not in cols:             # ab 0.6.0; NULL = noch nicht aus den Tonspuren ermittelt
+        c.execute("ALTER TABLE items ADD COLUMN langs TEXT")
+        c.execute("ALTER TABLE items ADD COLUMN foreign_n INTEGER DEFAULT 0")
 
 
 def get(key):

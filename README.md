@@ -34,6 +34,16 @@ Die Mindestbitrate ist der eigentliche Qualitätsregler. „Gleiche Qualitätsst
 
 Titel unter der Zielauflösung (Standard 1080p) werden nicht verkleinert, sondern durch das **kleinste Release in Zielauflösung** ersetzt, das im gewählten Größenbereich liegt (Film: 2 bis 10 GB, Serien: 0,5 bis 3 GB je Folge). Quelle mindestens WEB-DL, Sprache und Mindestbitrate wie beim Verkleinern. Ist Aufwerten an, bekommt es die Hälfte der Suchen je Lauf. Lässt das Qualitätsprofil in Radarr/Sonarr die Zielstufe nicht zu, wird nichts geladen.
 
+## Deutsch nachziehen (optional, standardmäßig aus)
+
+Bereinigt gemischt geladene Bibliotheken: Folgen, Staffeln und (abschaltbar) Filme **ohne deutsche Tonspur** werden durch deutsche Releases ersetzt. Maßgeblich sind die echten Tonspuren der Dateien, nicht der Dateiname.
+
+- Fehlt Deutsch in der ganzen Staffel, wird zuerst ein deutsches Staffelpaket gesucht.
+- Sonst, und wenn es kein Paket gibt, wird **folgenweise** gesucht; Folgen mit deutscher Tonspur bleiben unangetastet.
+- Jede Folge kostet eine Indexer-Suche. Reicht das Kontingent eines Laufs nicht, macht der nächste weiter.
+- Gleiche Auflösung, Quelle nicht schlechter, kleinstes Release über der Mindestbitrate bis zur Obergrenze (Film 15 GB, Folge 4 GB). Mit „vorhandene Sprachen erhalten“ muss es ein DL-Release sein.
+- Doppelfolgen in einer Datei werden nicht automatisch ersetzt.
+
 ## AV1 ersetzen (optional, standardmäßig aus)
 
 Vorhandene AV1-Dateien werden gegen das **kleinste H.264- oder H.265-Release gleicher Auflösung** getauscht (Film höchstens 12 GB, Serien höchstens 3 GB je Folge; Untergrenze ist die Mindestbitrate). Quelle nicht schlechter als die Vorlage. Bevorzugt das Qualitätsprofil in Radarr/Sonarr AV1 über Custom Formats, holt es AV1 später womöglich zurück; dann AV1 dort abwerten.
