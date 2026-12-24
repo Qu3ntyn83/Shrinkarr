@@ -4,6 +4,7 @@ Liest /tmp/verwaist.tsv (aus dem Prüfbericht) und fragt Sonarr. Ohne LOS=ja wir
   SK=<Sonarr-API-Key> python3 tools/aufraeumen.py                      Übersicht je Serie
   SK=... SERIE="Outlander" python3 tools/aufraeumen.py                 eine Serie im Detail
   sudo SK=... SERIE="Outlander" LOS=ja python3 tools/aufraeumen.py     diese Serie verschieben
+  SK=... SERIE="Outlander" REPARIEREN=ja python3 tools/aufraeumen.py  Samples aus Sonarr entfernen, Serie neu einlesen
 Ziel ist /opt/mediarr/serien/!Aufraeumen!/, nicht Sonarrs Papierkorb. Serien mit abweichender Zählung bleiben außen vor.
 """
 import collections, json, os, re, sys, unicodedata, urllib.request
@@ -11,9 +12,12 @@ G = 1024 ** 3
 BASE, DEST = "/opt/mediarr/serien", "/opt/mediarr/serien/!Aufraeumen!"
 ONLY, GO = os.environ.get("SERIE", ""), os.environ.get("LOS") == "ja"
 nf = lambda p: unicodedata.normalize("NFC", p)
-def api(path):
-    req = urllib.request.Request("http://127.0.0.1:8989/api/v3" + path, headers={"X-Api-Key": os.environ["SK"]})
-    return json.load(urllib.request.urlopen(req, timeout=300))
+def api(path, method="GET", body=None):
+    req = urllib.request.Request("http://127.0.0.1:8989/api/v3" + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Api-Key": os.environ["SK"], "Content-Type": "application/json"})
+    raw = urllib.request.urlopen(req, timeout=300).read()
+    return json.loads(raw) if raw.strip() else None
 series = {nf("/".join(s["path"].rstrip("/").split("/")[-2:])): s for s in api("/series")}
 rows = [l.rstrip("\n").split("\t") for l in open("/tmp/verwaist.tsv")]
 rows = [(int(s), p) for label, s, p in rows if label.startswith("Serie: zusätzliche")]
@@ -36,16 +40,32 @@ def keep(p, t):
     audio = ((t.get("mediaInfo") or {}).get("audioLanguages") or "").lower()
     return bool(GER.search(os.path.basename(p)) or GER.search(os.path.basename(os.path.dirname(p)))) \
         and bool(audio) and not re.search(r"ger|deu", audio)
-moved = same = total = kept = 0
+def sample(size, t):
+    """Sonarr verwaltet für die Folge nur das Sample; die 'verwaiste' Datei ist die echte Folge."""
+    return "sample" in (t.get("relativePath") or "").lower() or (t.get("size", 0) < 200 * 1024 ** 2 and size > 3 * t.get("size", 0))
+FIX = os.environ.get("REPARIEREN") == "ja"
+moved = same = total = kept = samples = 0
 log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
 for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
     if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
     items = dup[key]; ident = sum(1 for s, _, t in items if t.get("size") == s)
     german = sum(1 for _, p, t in items if keep(p, t))
-    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, {ident:3d} bytegleich, "
-          f"{german:3d} DEUTSCH statt verwalteter fremdsprachiger  {key}")
+    smp = [(s, p, t) for s, p, t in items if sample(s, t)]
+    print(f"{sum(s for s, _, _ in items) / G:6.1f} GB {len(items):4d} Dateien, {ident:3d} bytegleich, {german:3d} deutsch statt "
+          f"fremdsprachig, {len(smp):3d} ECHTE FOLGE (verwaltet ist nur das Sample)  {key}")
+    if FIX and ONLY and smp:
+        sid = series[key]["id"]
+        for fid in sorted({t["id"] for _, _, t in smp}):
+            api(f"/episodefile/{fid}", "DELETE")          # Sample wandert in Sonarrs Papierkorb
+        api("/command", "POST", {"name": "RescanSeries", "seriesId": sid})
+        print(f"   {len(smp)} Samples aus Sonarr entfernt, Neueinlesen der Serie angestoßen")
     for size, p, t in items:
         total += size; same += t.get("size") == size
+        if sample(size, t):
+            samples += 1
+            if ONLY and not GO and not FIX:
+                print(f"  ECHTE FOLGE {size / G:5.1f} GB  {os.path.basename(p)}\n        verwaltet ist das Sample: {t.get('relativePath')}")
+            continue
         if keep(p, t):
             kept += 1
             if ONLY and not GO:
@@ -60,5 +80,6 @@ for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
             os.rename(p, target); log.write(f"{p}\t{target}\n"); moved += 1
 print(f"\nAusgelassen wegen abweichender Zählung: {len(suspect & set(dup))} Serien")
 print(f"Summe: {total / G:.0f} GB, davon bytegleiche Dateien: {same}")
+print(f"Nicht angefasst, weil echte Folge und Sonarr nur das Sample verwaltet: {samples} Dateien")
 print(f"Nicht angefasst, weil deutsch und die verwaltete Datei nicht: {kept} Dateien (gehören importiert statt weggeräumt)")
 print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
