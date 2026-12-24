@@ -52,6 +52,7 @@ DEFAULTS = {
     "german_movies": True,          # auch Filme, nicht nur Serien
     "german_max_gb": 15.0,          # je Film
     "german_ep_max_gb": 4.0,        # je Folge
+    "german_ep_per_run": 10,        # höchstens so viele Einzelfolgen je Staffel und Lauf suchen
 }
 SECRET = ("radarr_api_key", "sonarr_api_key")
 

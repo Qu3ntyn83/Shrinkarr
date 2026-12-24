@@ -367,7 +367,7 @@ def test_german_fix_whole_season_uses_pack_and_budget_carries_over(fresh):
     # ohne deutsches Staffelpaket: folgenweise, aber nur so weit das Suchkontingent reicht
     mock_arr.S["series_rel"] = [r for r in mock_arr.S["series_rel"] if r["guid"] != "s1"]
     mock_arr.S["episode_rel"] = {1000 + n: [_ep_rel(n)] for n in range(1, 11)}
-    db.save_settings({"max_searches": 4})
+    db.save_settings({"max_searches": 8})                           # Sonderarten bekommen die Hälfte: 4
     db.conn().execute("UPDATE items SET state='neu', last_search=0, cand=''")
     engine.run()
     cand = json.loads(by_title()["Dark – Staffel 1"]["cand"])
@@ -390,6 +390,40 @@ def test_german_fix_movie_and_opt_out(fresh):
     with TestClient(app) as c:
         assert c.get("/api/status").json()["foreign_titles"] == 1
         assert [i["title"] for i in c.get("/api/items?state=deutsch").json()] == []      # Dune ist Vorschlag, nicht offen
+
+
+def test_german_fix_gives_up_after_probe_and_keeps_half_budget(fresh):
+    s1 = [f for f in mock_arr.S["epfiles"] if f["seasonNumber"] == 1]
+    _english(s1)                                                    # ganze Staffel englisch, kein deutsches Paket,
+    mock_arr.S["series_rel"] = [r for r in mock_arr.S["series_rel"] if r["guid"] != "s1"]
+    mock_arr.S["episode_rel"] = {1000 + n: [_ep_rel(n, german=False)] for n in range(1, 11)}   # keine deutsche Folge
+    db.save_settings({"german_enabled": True, "max_searches": 40})
+    engine.run()
+    dark = by_title()["Dark – Staffel 1"]
+    assert dark["state"] == "kein_treffer" and "nach 3 Folgen ohne Treffer abgebrochen" in dark["note"]
+    # 1 Staffelsuche + 3 Folgen für Deutsch, dazu die Film-Suchen fürs Verkleinern (Dune, Blockiert, Nur Englisch, Remux)
+    assert httpx.get(MOCK + "/_state").json()["searches"] == 4 + 4
+    assert by_title()["Dune (2021)"]["state"] == "vorschlag"
+
+
+def test_stale_proposals_are_dropped(fresh):
+    engine.run()
+    assert by_title()["Dark – Staffel 1"]["state"] == "vorschlag"
+    _english([f for f in mock_arr.S["epfiles"] if f["seasonNumber"] == 1][:2])
+    for f in mock_arr.S["epfiles"]:
+        f["size"] += 1                                              # Größe geändert -> Staffel wird neu eingelesen
+    db.save_settings({"german_enabled": True, "max_searches": 0})   # Art wechselt auf Deutsch nachziehen
+    engine.run()
+    dark = by_title()["Dark – Staffel 1"]
+    assert dark["kind"] == "german" and dark["state"] == "neu" and not dark["cand"]
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as c:
+        assert by_title()["Dune (2021)"]["state"] == "vorschlag"
+        c.put("/api/settings", json={"max_searches": 5})            # neutral: Vorschläge bleiben
+        assert by_title()["Dune (2021)"]["state"] == "vorschlag"
+        c.put("/api/settings", json={"min_savings_pct": 40})        # Regel geändert: Vorschläge verfallen
+        assert by_title()["Dune (2021)"]["state"] == "neu"
 
 
 def test_german_fix_order_whole_seasons_first(fresh):

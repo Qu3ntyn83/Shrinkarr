@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, db, engine
 
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
@@ -205,6 +205,12 @@ def run(background: BackgroundTasks, scan_only: bool = False):
     return {"started": True}
 
 
+# Einstellungen, die an der Auswahl eines Releases nichts ändern
+NEUTRAL = {"radarr_url", "radarr_api_key", "sonarr_url", "sonarr_api_key", "dry_run", "auto_enabled", "run_at",
+           "max_searches", "max_grabs", "max_active", "cooldown_days", "require_recycle_bin", "force_import",
+           "import_wait_min", "give_up_hours", "exclude_tag", "german_ep_per_run"}
+
+
 @app.get("/api/settings")
 def get_settings():
     cfg = db.settings()
@@ -232,10 +238,15 @@ async def put_settings(request: Request):
     for k in ("min_savings_pct", "max_savings_pct"):
         if k in body and not 1 <= int(body[k]) <= 95:
             raise HTTPException(422, "Ersparnis-Grenzen müssen zwischen 1 und 95 % liegen")
+    before = db.settings()
     try:
         db.save_settings(body)
     except (TypeError, ValueError):
         raise HTTPException(422, "Ungültiger Wert")
+    after = db.settings()
+    if any(before[k] != after[k] for k in after if k not in NEUTRAL):
+        # Regeln geändert: alte Vorschläge passen nicht mehr und werden neu gesucht
+        db.conn().execute("UPDATE items SET state='neu', cand='', rejected='', note='' WHERE state='vorschlag'")
     return get_settings()
 
 

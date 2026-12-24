@@ -140,6 +140,9 @@ def scan(system, cfg):
                             info["runtime"], tag in (s.get("tags") or []), cfg,
                             complete=n >= int(st.get("totalEpisodeCount") or 0), episodes=n,
                             langs=info["langs"], foreign=info["foreign"])
+    # Vorschläge verwerfen, deren Art sich geändert hat (z. B. Verkleinern -> Deutsch nachziehen)
+    db.conn().execute("UPDATE items SET state='neu', cand='', rejected='', note='' WHERE system=? AND state='vorschlag' "
+                      "AND kind != COALESCE(NULLIF(json_extract(cand, '$.kind'), ''), 'shrink')", (system,))
     for it in db.items("system=?", (system,)):
         if it["ref"] not in seen and it["state"] in OPEN:
             db.conn().execute("DELETE FROM items WHERE id=?", (it["id"],))
@@ -189,10 +192,13 @@ def _prepare(item, cfg):
             "params": {"seriesId": sid, "seasonNumber": season}}
 
 
-def _cand(best):
-    return {"guid": best["guid"], "indexerId": best["indexerId"], "indexer": best.get("indexer", ""),
+def _cand(best, kind=""):
+    return {"kind": kind, "guid": best["guid"], "indexerId": best["indexerId"], "indexer": best.get("indexer", ""),
             "title": best["title"], "size": int(best["size"]), "protocol": best.get("protocol", ""),
             "codec": rules.codec_of(best["title"]), "quality": rules.quality_of(best)["name"]}
+
+
+PROBE = 3
 
 
 def _search_episodes(item, ctx, cfg, budget):
@@ -201,7 +207,8 @@ def _search_episodes(item, ctx, cfg, budget):
     by_file = {}
     for e in arr.get("sonarr", "/episode", seriesId=ctx["series_id"], seasonNumber=ctx["season"]):
         by_file.setdefault(e.get("episodeFileId"), []).append(e)
-    picks, why, used = [], [], 0
+    budget = min(budget, cfg["german_ep_per_run"])
+    picks, why, used, gave_up = [], [], 0, False
     for f in foreign:
         eps = sorted(by_file.get(f["id"]) or [], key=lambda e: e.get("episodeNumber") or 0)
         if len(eps) != 1:
@@ -209,6 +216,9 @@ def _search_episodes(item, ctx, cfg, budget):
                         "reason": "Doppelfolge oder keine Zuordnung, bitte von Hand"})
             continue
         if used >= budget:
+            break
+        if used >= PROBE and not picks:         # drei Folgen ohne deutsches Release: vermutlich gibt es keine Synchronfassung
+            gave_up = True
             break
         used += 1
         mi = f.get("mediaInfo") or {}
@@ -223,7 +233,7 @@ def _search_episodes(item, ctx, cfg, budget):
         if best:
             picks.append((f, best))
     searchable = sum(1 for f in foreign if len(by_file.get(f["id"]) or []) == 1)
-    return picks, why, used, searchable - used
+    return picks, why, used, 0 if gave_up else searchable - used
 
 
 def search(item, cfg, budget=10 ** 6):
@@ -242,20 +252,21 @@ def search(item, cfg, budget=10 ** 6):
                 "german": rules.choose_german}.get(ctx["kind"], rules.choose)
         best, why = pick(found, ctx, cfg)
         if best:
-            cand = json.dumps(_cand(best))
+            cand = json.dumps(_cand(best, ctx["kind"]))
     note = f"{len(found)} Releases geprüft"
     if ctx["kind"] == "german" and item["system"] == "sonarr" and not best and budget - ctx["queries"] > 0:
         picks, why2, used, left = _search_episodes(item, ctx, cfg, budget - ctx["queries"])
         ctx["queries"] += used
         why += why2
-        note = f"{used} Folgen einzeln gesucht, {len(picks)} mit deutschem Release" + \
-            (f", {left} noch nicht gesucht" if left else "")
+        note = f"{used} Folge(n) einzeln gesucht, {len(picks)} mit deutschem Release" + \
+            (f", {left} noch nicht gesucht" if left else "") + \
+            (f", nach {PROBE} Folgen ohne Treffer abgebrochen" if not picks and used >= PROBE and not left else "")
         if picks:
             best = [rel for _, rel in picks]
             old = sum(int(f.get("size") or 0) for f, _ in picks)
             new = sum(int(rel["size"]) for rel in best)
             ctx["files"] = [f["id"] for f, _ in picks]          # nur diese Dateien werden ersetzt
-            cand = json.dumps({"multi": [_cand(rel) for rel in best], "size": ctx["cur_size"] - old + new,
+            cand = json.dumps({"kind": "german", "multi": [_cand(rel) for rel in best], "size": ctx["cur_size"] - old + new,
                                "title": f"{len(best)} Folgen einzeln, z. B. {best[0]['title']}", "unsearched": left,
                                "indexer": best[0].get("indexer", ""), "protocol": best[0].get("protocol", ""),
                                "quality": rules.quality_of(best[0])["name"]})
@@ -484,18 +495,24 @@ def run(scan_only=False):
         track_all(cfg)
         if not scan_only:
             active = len(db.items("state='geladen'"))
-            blocked = set()
+            blocked, special = set(), 0
             for it in candidates(cfg, cfg["max_searches"]):
                 if searched >= cfg["max_searches"]:
                     break
+                room = cfg["max_searches"] - searched
+                if it["kind"] != "shrink":                # Sonderarten zusammen höchstens die Hälfte der Suchen
+                    room = min(room, cfg["max_searches"] // 2 - special)
+                    if room <= 0:
+                        continue
                 if not cfg["dry_run"] and (grabbed >= cfg["max_grabs"] or active + grabbed >= cfg["max_active"]):
                     break
                 if it["system"] in blocked:
                     continue
                 STATUS["step"] = f"Suche: {it['title']}"
                 try:
-                    ctx, best = search(it, cfg, cfg["max_searches"] - searched)
+                    ctx, best = search(it, cfg, room)
                     searched += ctx["queries"] if ctx else 0
+                    special += ctx["queries"] if ctx and it["kind"] != "shrink" else 0
                     if best and cfg["dry_run"]:
                         proposed += 1
                     elif best:
