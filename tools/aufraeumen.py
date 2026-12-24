@@ -55,6 +55,11 @@ for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
           f"fremdsprachig, {len(smp):3d} ECHTE FOLGE (verwaltet ist nur das Sample)  {key}")
     if FIX and ONLY and smp:
         sid = series[key]["id"]
+        # gelöscht wird nur, was auch dem Namen nach ein Sample ist; reine Größenfunde bleiben zur Ansicht stehen
+        named = [x for x in smp if "sample" in (x[2].get("relativePath") or "").lower()]
+        if len(named) < len(smp):
+            print(f"   {len(smp) - len(named)} auffällig kleine verwaltete Dateien ohne 'sample' im Namen bleiben unangetastet")
+        smp = named
         for fid in sorted({t["id"] for _, _, t in smp}):
             api(f"/episodefile/{fid}", "DELETE")          # Sample wandert in Sonarrs Papierkorb
         api("/command", "POST", {"name": "RescanSeries", "seriesId": sid})
