@@ -402,6 +402,33 @@ def _force_import(item, download_id):
     db.log("info", system, item["title"], f"Blockierten Import durchgesetzt ({len(files)} Datei(en))" + (f", {skipped} Sample übergangen" if skipped else ""))
 
 
+def _queue_msg(rec):
+    """Was Sonarr/Radarr selbst zu einem Warteschlangen-Eintrag meldet (erste Meldung, gekürzt)."""
+    msgs = [rec.get("errorMessage") or ""] + [m for sm in rec.get("statusMessages") or [] for m in sm.get("messages") or []]
+    return next((m.strip()[:160] for m in msgs if m and m.strip()), "")
+
+
+def _progress(mine):
+    """Stand des Downloads aus der Warteschlange von Sonarr/Radarr, als kurzer Text für die Ansicht 'Unterwegs'."""
+    recs = list({(q.get("downloadId") or id(q)): q for q in mine}.values())
+    size, left = sum(q.get("size") or 0 for q in recs), sum(q.get("sizeleft") or 0 for q in recs)
+    pct = f"{round(100 * (size - left) / size)} %" if size else ""
+    q = recs[0]
+    state, status = str(q.get("trackedDownloadState", "")).lower(), str(q.get("status", "")).lower()
+    if state == "importing":
+        return "fertig geladen, wird importiert"
+    if state in ("importpending", "importblocked") or status == "completed":
+        return "fertig geladen, Import steht an"
+    if status == "paused":
+        return "im Download-Client pausiert" + (f" ({pct})" if pct else "")
+    if status in ("queued", "delay"):
+        return "wartet im Download-Client"
+    if status == "downloadclientunavailable":
+        return "Download-Client nicht erreichbar"
+    left_t = str(q.get("timeleft") or "").split(".")[0]
+    return " · ".join(x for x in (f"lädt {pct}".strip(), f"noch {left_t}" if left_t and left_t != "00:00:00" else "") if x)
+
+
 def track(item, cfg, queue):
     system, now = item["system"], time.time()
     old = set(json.loads(item["old_files"] or "[]"))
@@ -433,14 +460,23 @@ def track(item, cfg, queue):
         db.log("info", system, item["title"], "Rest des Downloads (nicht importierte Dateien) aus der Warteschlange entfernt")
         return _finish(item, files, cfg)
     if blocked:
+        why = _queue_msg(blocked[0])
+        why = f" – {system.capitalize()}: {why}" if why else ""
         if not item["blocked_ts"]:
-            return db.update_item(item["id"], blocked_ts=now, note="Import wartet in der Warteschlange")
+            return db.update_item(item["id"], blocked_ts=now, note="Import wartet in der Warteschlange" + why)
+        if item["forced"] and why and why not in (item["note"] or ""):
+            db.update_item(item["id"], note="Import erzwungen, warte auf Abschluss" + why)
         if cfg["force_import"] and not item["forced"] and now - item["blocked_ts"] > cfg["import_wait_min"] * 60:
             try:
                 _force_import(item, blocked[0].get("downloadId"))
             except arr.ArrError as e:
                 db.update_item(item["id"], state="fehler", note=str(e), last_search=now)
                 db.log("warn", system, item["title"], str(e))
+        return None
+    if mine:
+        note = _progress(mine)
+        if note and note != item["note"]:
+            db.update_item(item["id"], note=note)
         return None
     if not mine and now - item["grab_ts"] > cfg["give_up_hours"] * 3600:
         if system == "sonarr" and files and old - {f["id"] for f in files}:

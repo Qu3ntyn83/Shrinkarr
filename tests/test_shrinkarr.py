@@ -503,3 +503,16 @@ def test_force_import_skips_sample_and_retry(fresh):
         assert cmds[-1]["name"] == "QueueDelete" and cmds[-1]["removeFromClient"] == "true"
     finally:
         mock_arr.S.pop("with_sample", None)
+
+
+def test_progress_note_from_queue(fresh):
+    """Unterwegs zeigt den Stand aus der Warteschlange von Sonarr/Radarr statt nur 'übergeben'."""
+    db.save_settings({"dry_run": False, "quality_mode": "same_quality"})
+    engine.run()
+    for rec in mock_arr.S["queue"]["radarr"]:
+        rec.update(size=4 * GB, sizeleft=1 * GB, timeleft="00:07:54")
+    engine.track_all(db.settings())
+    assert by_title()["Dune (2021)"]["note"] == "lädt 75 % · noch 00:07:54"
+    assert engine._progress([{"status": "queued"}]) == "wartet im Download-Client"
+    assert engine._progress([{"status": "completed", "trackedDownloadState": "importPending"}]) == "fertig geladen, Import steht an"
+    assert engine._queue_msg({"statusMessages": [{"title": "x", "messages": ["Not an upgrade"]}]}) == "Not an upgrade"
