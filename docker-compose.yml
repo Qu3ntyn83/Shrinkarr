@@ -14,5 +14,12 @@ services:
       TZ: ${TZ:-Europe/Berlin}
       WEB_USER: ${WEB_USER:-}
       WEB_PASS: ${WEB_PASS:-}
+      RADARR_BIN: ${RADARR_BIN:-}
+      SONARR_BIN: ${SONARR_BIN:-}
+      EXTRA_BIN: ${EXTRA_BIN:-}
     volumes:
       - ./data:/data
+      # Papierkorb-Ordner, die vor Emby versteckt werden sollen. Ohne Angabe in .env ein leerer Platzhalter, der unberührt bleibt.
+      - ${RADARR_BIN:-./data/bins/radarr}:/bins/radarr
+      - ${SONARR_BIN:-./data/bins/sonarr}:/bins/sonarr
+      - ${EXTRA_BIN:-./data/bins/extra}:/bins/extra

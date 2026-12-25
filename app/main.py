@@ -12,27 +12,37 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import arr, db, engine
+from . import arr, bins, db, engine
 
-VERSION = "0.6.5"
+VERSION = "0.7.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
 
 
+def _tick(last_day):
+    """Ein Durchgang des Zeitplans. Liefert den Tag des letzten vollen Laufs zurück."""
+    try:
+        bins.protect()
+    except Exception as e:  # darf den Zeitplan nicht aufhalten
+        db.log("warn", "", "", f"Papierkorb verstecken: {type(e).__name__}: {e}")
+    cfg = db.settings()
+    now = datetime.now()
+    if cfg["auto_enabled"] and now.strftime("%H:%M") >= cfg["run_at"] and last_day != now.strftime("%F") \
+            and now.strftime("%H:%M") < _plus_hour(cfg["run_at"]):
+        last_day = now.strftime("%F")
+        engine.run()
+    elif not engine.STATUS["running"] and db.items("state='geladen'"):
+        engine.track_all(cfg)
+    return last_day
+
+
 def _scheduler():
-    """Jede Minute: offene Downloads nachverfolgen; einmal täglich zur eingestellten Zeit ein voller Lauf."""
+    """Jede Minute: Papierkorb vor Emby verstecken, offene Downloads nachverfolgen; einmal täglich ein voller Lauf."""
     last_day = ""
     while not _stop.wait(60):
         try:
-            cfg = db.settings()
-            now = datetime.now()
-            if cfg["auto_enabled"] and now.strftime("%H:%M") >= cfg["run_at"] and last_day != now.strftime("%F") \
-                    and now.strftime("%H:%M") < _plus_hour(cfg["run_at"]):
-                last_day = now.strftime("%F")
-                engine.run()
-            elif not engine.STATUS["running"] and db.items("state='geladen'"):
-                engine.track_all(cfg)
+            last_day = _tick(last_day)
         except Exception as e:  # Zeitplan am Leben halten
             db.log("warn", "", "", f"Zeitplan: {type(e).__name__}: {e}")
 

@@ -57,6 +57,23 @@ Vorhandene AV1-Dateien werden gegen das **kleinste H.264- oder H.265-Release gle
 - **Ausschluss:** Tag `no-shrink` in Radarr/Sonarr oder Knopf „Ausschließen“.
 - **Blockierter Import:** Verweigert Radarr/Sonarr den Import, weil die neue Datei kein Upgrade ist, setzt Shrinkarr ihn nach 15 Minuten per manuellem Import durch. Abschaltbar.
 
+## Papierkorb vor Emby verstecken (optional)
+
+Liegt der Papierkorb von Radarr/Sonarr innerhalb der Medienbibliothek, liest Emby ihn mit ein und zeigt ersetzte Fassungen doppelt. Trägt man die Ordner in `.env` ein, legt Shrinkarr darin `.ignore` (Emby bis 4.8, Jellyfin) und `.embyignore` mit dem Inhalt `*` (Emby ab 4.9) an:
+
+```
+RADARR_BIN=/opt/mediarr/filme/!Trash!
+SONARR_BIN=/opt/mediarr/serien/!Trash!
+EXTRA_BIN=/opt/mediarr/serien/!Aufraeumen!
+```
+
+Danach `docker compose up -d`. Angegeben wird der Pfad auf dem Docker-Host, nicht der aus Radarr/Sonarr.
+
+- Geprüft wird jede Minute. Radarr/Sonarr löschen im Papierkorb alles, was älter ist als ihre Aufbewahrungsfrist, also auch diese beiden Dateien; Shrinkarr frischt sie deshalb auf und legt sie nach „Papierkorb leeren“ neu an.
+- Nur diese Ordner sind eingebunden, sonst sieht der Container von der Bibliothek weiterhin nichts.
+- Ob es geklappt hat, steht im Protokoll. Fehlt das Schreibrecht, steht dort eine Warnung.
+- Emby übernimmt die Änderung erst beim nächsten Bibliotheks-Scan (Geplante Aufgaben → Medienbibliothek scannen).
+
 ## Installation
 
 ```bash
