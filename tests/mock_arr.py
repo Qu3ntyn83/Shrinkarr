@@ -230,6 +230,11 @@ def advance():
     return {"ok": True}
 
 
+@app.get("/{system}/api/v3/history/{kind}")
+def history(system: str, kind: str):
+    return S.get("history", [])
+
+
 @app.delete("/{system}/api/v3/queue/{qid}")
 def queue_delete(system: str, qid: int, removeFromClient: str = "false"):
     S["queue"][system] = [r for r in S["queue"][system] if r["id"] != qid]

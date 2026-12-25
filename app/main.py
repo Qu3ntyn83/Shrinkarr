@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, bins, db, engine
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()

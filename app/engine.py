@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from collections import Counter
+from datetime import datetime
 
 from . import arr, db, rules
 
@@ -389,8 +390,8 @@ def _force_import(item, download_id):
                 continue
             entry["seriesId"] = sid
             entry["episodeIds"] = [e["id"] for e in f["episodes"]]
-        if other and all("sample" in r.lower() for r in other):
-            skipped += 1                # Sample im Paket: nicht importieren, den Rest schon
+        if other and all("sample" in r.lower() or "already imported" in r.lower() for r in other):
+            skipped += 1                # Sample oder schon importierte Datei: auslassen, den Rest importieren
             continue
         if other:
             raise arr.ArrError("Import blockiert: " + other[0])
@@ -399,7 +400,7 @@ def _force_import(item, download_id):
         raise arr.ArrError("Import blockiert, keine zuordenbaren Dateien")
     arr.call(system, "POST", "/command", body={"name": "ManualImport", "files": files, "importMode": "auto"})
     db.update_item(item["id"], forced=1, note="Import erzwungen, warte auf Abschluss")
-    db.log("info", system, item["title"], f"Blockierten Import durchgesetzt ({len(files)} Datei(en))" + (f", {skipped} Sample übergangen" if skipped else ""))
+    db.log("info", system, item["title"], f"Blockierten Import durchgesetzt ({len(files)} Datei(en))" + (f", {skipped} Sample oder schon importierte übergangen" if skipped else ""))
 
 
 def _queue_msg(rec):
@@ -429,6 +430,28 @@ def _progress(mine):
     return " · ".join(x for x in (f"lädt {pct}".strip(), f"noch {left_t}" if left_t and left_t != "00:00:00" else "") if x)
 
 
+def _failed_in_history(item, system):
+    """Meldung, falls Sonarr/Radarr den Download seit dem Laden als fehlgeschlagen verbucht hat, sonst ''."""
+    try:
+        if system == "radarr":
+            recs = arr.get("radarr", "/history/movie", movieId=int(item["ref"])) or []
+        else:
+            sid, season = (int(x) for x in item["ref"].split(":"))
+            recs = arr.get("sonarr", "/history/series", seriesId=sid, seasonNumber=season) or []
+    except (arr.ArrError, ValueError):
+        return ""
+    for r in recs:
+        if "fail" not in str(r.get("eventType", "")).lower():
+            continue
+        try:
+            when = datetime.fromisoformat(str(r.get("date", "")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if when >= item["grab_ts"] - 60:
+            return "Download fehlgeschlagen: " + ((r.get("data") or {}).get("message") or "ohne Meldung")[:160]
+    return ""
+
+
 def track(item, cfg, queue):
     system, now = item["system"], time.time()
     old = set(json.loads(item["old_files"] or "[]"))
@@ -450,14 +473,16 @@ def track(item, cfg, queue):
         return db.log("warn", system, item["title"], msg)
     blocked = [q for q in mine if str(q.get("trackedDownloadState", "")).lower() in ("importblocked", "importpending")
                and str(q.get("trackedDownloadStatus", "")).lower() != "ok"]
-    if replaced and item["forced"] and blocked and len(blocked) == len(mine):
-        # alles ersetzt; in der Warteschlange hängt nur noch der Rest des Downloads (z. B. Samples): aufräumen, abschließen
+    if replaced and blocked and len(blocked) == len(mine):
+        # alles ersetzt (von Shrinkarr erzwungen oder von Sonarr/Radarr selbst importiert); in der Warteschlange hängt nur
+        # noch der Rest des Downloads (Samples, "already imported"): aufräumen, abschließen. Torrents bleiben im Client (Seeding).
         for q in mine:
             try:
-                arr.call(system, "DELETE", f"/queue/{q['id']}", removeFromClient="true", blocklist="false")
+                arr.call(system, "DELETE", f"/queue/{q['id']}", blocklist="false",
+                         removeFromClient="false" if str(q.get("protocol", "")).lower() == "torrent" else "true")
             except arr.ArrError as e:
                 db.log("warn", system, item["title"], f"Rest des Downloads nicht aus der Warteschlange entfernt: {e}")
-        db.log("info", system, item["title"], "Rest des Downloads (nicht importierte Dateien) aus der Warteschlange entfernt")
+        db.log("info", system, item["title"], "Rest des Downloads aus der Warteschlange entfernt")
         return _finish(item, files, cfg)
     if blocked:
         why = _queue_msg(blocked[0])
@@ -478,6 +503,11 @@ def track(item, cfg, queue):
         if note and note != item["note"]:
             db.update_item(item["id"], note=note)
         return None
+    if not mine and not replaced and now - item["grab_ts"] > 600 and int(now // 60) % 10 == item["id"] % 10:
+        msg = _failed_in_history(item, system)
+        if msg:
+            db.update_item(item["id"], state="fehler", note=msg, last_search=now)
+            return db.log("warn", system, item["title"], msg)
     if not mine and now - item["grab_ts"] > cfg["give_up_hours"] * 3600:
         if system == "sonarr" and files and old - {f["id"] for f in files}:
             return _finish(item, files, cfg)   # Staffel nur teilweise ersetzt: abschließen und Ergebnis prüfen

@@ -534,3 +534,37 @@ def test_3d_releases_rejected():
     for t in ("Layer.Cake.2004.German.DL.1080p.BDRip.h265-WOTT", "Hours.2013.German.DL.1080p.BluRay.x264", "3.Days.to.Kill.2014.German.DL.1080p",
               "Soul.2020.German.DL.1080p.BluRay.x265", "Oui.ou.non.2010.German.1080p"):
         assert not rules.is_3d(t), t
+
+
+def test_vanished_download_and_self_import(fresh):
+    """Verschwindet ein Download ohne Import, meldet der Verlauf den Fehlschlag; hat Sonarr/Radarr selbst importiert und
+    der Eintrag hängt nur noch blockiert, wird abgeschlossen. Torrents bleiben dabei im Client."""
+    from datetime import datetime, timezone
+    db.save_settings({"dry_run": False, "quality_mode": "same_quality"})
+    engine.run()
+    dune = by_title()["Dune (2021)"]
+    rec = next(r for r in mock_arr.S["queue"]["radarr"] if str(r["movieId"]) == dune["ref"])
+    # a) Radarr importiert selbst, der Torrent bleibt als blockierter Eintrag stehen
+    mock_arr.S["with_sample"] = True
+    try:
+        mock_arr._import("radarr", rec)
+        rec["protocol"] = "torrent"
+        engine.track_all(db.settings())
+    finally:
+        mock_arr.S.pop("with_sample", None)
+    assert by_title()["Dune (2021)"]["state"] == "importiert"
+    last = httpx.get(MOCK + "/_state").json()["commands"][-1]
+    assert last["name"] == "QueueDelete" and last["removeFromClient"] == "false"
+    # b) anderer Film: Download verschwindet, Verlauf meldet Fehlschlag
+    other = next(i for i in db.items("state='geladen' AND system='radarr'"))
+    mock_arr.S["queue"]["radarr"] = [r for r in mock_arr.S["queue"]["radarr"] if str(r["movieId"]) != other["ref"]]
+    db.update_item(other["id"], grab_ts=time.time() - 3600)
+    mock_arr.S["history"] = [{"eventType": "downloadFailed", "date": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                              "data": {"message": "Unpacking failed"}}]
+    try:
+        it = db.item(other["id"])
+        assert engine._failed_in_history(it, "radarr") == "Download fehlgeschlagen: Unpacking failed"
+        mock_arr.S["history"][0]["date"] = "2020-01-01T00:00:00Z"
+        assert engine._failed_in_history(it, "radarr") == ""            # alter Fehlschlag vor dem Laden zählt nicht
+    finally:
+        mock_arr.S.pop("history", None)
