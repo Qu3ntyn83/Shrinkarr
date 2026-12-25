@@ -176,6 +176,7 @@ async def grab(system: str, request: Request):
         rec.update(seriesId=10, seasonNumber=r["seasonNumber"])
         if not r.get("fullSeason"):
             rec["episodeId"] = next(e for e, rs in S["episode_rel"].items() if r in rs)
+    rec["id"] = 9000 + len(S["grabs"]) + len(S["queue"][system])
     S["queue"][system].append(rec)
     return r
 
@@ -211,7 +212,10 @@ def _import(system, rec):
              "mediaInfo": {**f["mediaInfo"], "videoCodec": codec,
                            "audioLanguages": "ger/eng" if "german" in r["title"].lower() else "eng"}}
             for i, f in enumerate(old)]
-    S["queue"][system].remove(rec)
+    if S.get("with_sample"):            # Sample bleibt übrig: Eintrag hängt weiter blockiert in der Warteschlange
+        rec.update(trackedDownloadState="importBlocked", trackedDownloadStatus="warning")
+    else:
+        S["queue"][system].remove(rec)
 
 
 @app.post("/_advance")
@@ -224,6 +228,13 @@ def advance():
             else:
                 _import(system, rec)
     return {"ok": True}
+
+
+@app.delete("/{system}/api/v3/queue/{qid}")
+def queue_delete(system: str, qid: int, removeFromClient: str = "false"):
+    S["queue"][system] = [r for r in S["queue"][system] if r["id"] != qid]
+    S["commands"].append({"name": "QueueDelete", "id": qid, "removeFromClient": removeFromClient})
+    return {}
 
 
 @app.get("/{system}/api/v3/manualimport")

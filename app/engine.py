@@ -423,6 +423,15 @@ def track(item, cfg, queue):
         return db.log("warn", system, item["title"], msg)
     blocked = [q for q in mine if str(q.get("trackedDownloadState", "")).lower() in ("importblocked", "importpending")
                and str(q.get("trackedDownloadStatus", "")).lower() != "ok"]
+    if replaced and item["forced"] and blocked and len(blocked) == len(mine):
+        # alles ersetzt; in der Warteschlange hängt nur noch der Rest des Downloads (z. B. Samples): aufräumen, abschließen
+        for q in mine:
+            try:
+                arr.call(system, "DELETE", f"/queue/{q['id']}", removeFromClient="true", blocklist="false")
+            except arr.ArrError as e:
+                db.log("warn", system, item["title"], f"Rest des Downloads nicht aus der Warteschlange entfernt: {e}")
+        db.log("info", system, item["title"], "Rest des Downloads (nicht importierte Dateien) aus der Warteschlange entfernt")
+        return _finish(item, files, cfg)
     if blocked:
         if not item["blocked_ts"]:
             return db.update_item(item["id"], blocked_ts=now, note="Import wartet in der Warteschlange")

@@ -497,7 +497,9 @@ def test_force_import_skips_sample_and_retry(fresh):
         engine.track_all(cfg)
         cmds = httpx.get(MOCK + "/_state").json()["commands"]
         assert cmds[0]["name"] == "ManualImport" and len(cmds[0]["files"]) == 1 and "ample" not in cmds[0]["files"][0]["path"]
-        engine.track_all(cfg)
+        engine.track_all(cfg)       # Sample hält den Eintrag in der Warteschlange fest: trotzdem abschließen und aufräumen
         assert by_title()["Blockiert (2020)"]["state"] == "importiert"
+        cmds = httpx.get(MOCK + "/_state").json()["commands"]
+        assert cmds[-1]["name"] == "QueueDelete" and cmds[-1]["removeFromClient"] == "true"
     finally:
         mock_arr.S.pop("with_sample", None)
