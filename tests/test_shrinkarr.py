@@ -516,3 +516,11 @@ def test_progress_note_from_queue(fresh):
     assert engine._progress([{"status": "queued"}]) == "wartet im Download-Client"
     assert engine._progress([{"status": "completed", "trackedDownloadState": "importPending"}]) == "fertig geladen, Import steht an"
     assert engine._queue_msg({"statusMessages": [{"title": "x", "messages": ["Not an upgrade"]}]}) == "Not an upgrade"
+
+
+def test_prefer_usenet():
+    a = {"size": 3 * GB, "protocol": "torrent", "title": "X.German.DL.1080p"}
+    b = {"size": 5 * GB, "protocol": "usenet", "title": "X.German.DL.1080p"}
+    assert rules._smallest([a, b], {"prefer_usenet": True}) is b
+    assert rules._smallest([a, b], {"prefer_usenet": False}) is a
+    assert rules._smallest([a], {"prefer_usenet": True}) is a          # nur Torrent vorhanden: wird genommen

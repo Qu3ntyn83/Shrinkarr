@@ -179,9 +179,10 @@ def scope_check(r, ctx):
 
 
 def _smallest(ok, cfg):
-    """Kleinstes zulässiges Release; mit 'Deutsch bevorzugen' gewinnt ein deutsches auch gegen ein kleineres fremdsprachiges."""
-    ok.sort(key=lambda r: (0 if not cfg.get("prefer_german") or has_german(r) else 1, int(r["size"]),
-                           0 if r.get("protocol") == "usenet" else 1))
+    """Kleinstes zulässiges Release; 'Deutsch bevorzugen' und 'Usenet bevorzugen' gewinnen auch gegen ein kleineres anderes."""
+    usenet = lambda r: 0 if r.get("protocol") == "usenet" else 1
+    ok.sort(key=lambda r: (0 if not cfg.get("prefer_german") or has_german(r) else 1,
+                           usenet(r) if cfg.get("prefer_usenet") else 0, int(r["size"]), usenet(r)))
     return ok[0] if ok else None
 
 
