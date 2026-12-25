@@ -1,6 +1,6 @@
 """Verwaiste Serien-Dateien aufräumen: alte Fassungen, zu denen Sonarr bereits eine andere Datei verwaltet.
 
-Liest /tmp/verwaist.tsv (aus dem Prüfbericht) und fragt Sonarr. Ohne LOS=ja wird nichts verschoben.
+Liest /var/tmp/verwaist.tsv (erzeugt von tools/verwaist.py) und fragt Sonarr. Ohne LOS=ja wird nichts verschoben.
   SK=<Sonarr-API-Key> python3 tools/aufraeumen.py                      Übersicht je Serie
   SK=... SERIE="Outlander" python3 tools/aufraeumen.py                 eine Serie im Detail
   sudo SK=... SERIE="Outlander" LOS=ja python3 tools/aufraeumen.py     diese Serie verschieben
@@ -19,8 +19,11 @@ def api(path, method="GET", body=None):
                                  headers={"X-Api-Key": os.environ["SK"], "Content-Type": "application/json"})
     raw = urllib.request.urlopen(req, timeout=300).read()
     return json.loads(raw) if raw.strip() else None
+REPORT = next((f for f in ("/var/tmp/verwaist.tsv", "/tmp/verwaist.tsv") if os.path.isfile(f)), None)
+if not REPORT: sys.exit("Bericht fehlt. Erst erzeugen: SK=$SK python3 ~/shrinkarr/tools/verwaist.py")
+if not os.environ.get("SK"): sys.exit("SK ist leer. Erst: SK=$(sudo docker exec sonarr sed -n 's:.*<ApiKey>\\(.*\\)</ApiKey>.*:\\1:p' /config/config.xml)")
+rows = [l.rstrip("\n").split("\t") for l in open(REPORT)]
 series = {nf("/".join(s["path"].rstrip("/").split("/")[-2:])): s for s in api("/series")}
-rows = [l.rstrip("\n").split("\t") for l in open("/tmp/verwaist.tsv")]
 rows = [(int(s), p) for label, s, p in rows if label.startswith("Serie: zusätzliche")]
 pat = [re.compile(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})"), re.compile(r"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")]
 info, dup, suspect, managed = {}, collections.defaultdict(list), set(), 0
@@ -59,7 +62,7 @@ def better(p, t):
 FIX, ALL = os.environ.get("REPARIEREN") == "ja", os.environ.get("ALLE") == "ja"
 pending = []
 moved = same = total = kept = samples = higher = 0
-log = open("/tmp/aufraeumen-log.tsv", "a") if GO else None
+log = open("/var/tmp/aufraeumen-log.tsv", "a") if GO else None
 for key in sorted(dup, key=lambda k: -sum(x[0] for x in dup[k])):
     if key in suspect or (ONLY and ONLY.lower() not in key.lower()): continue
     items = dup[key]; ident = sum(1 for s, _, t, _ in items if t.get("size") == s)
@@ -128,4 +131,4 @@ print(f"Laut Bericht verwaist, von Sonarr inzwischen selbst verwaltet (überspru
 print(f"Nicht angefasst, weil echte Folge und Sonarr nur das Sample verwaltet: {samples} Dateien")
 print(f"Nicht angefasst, weil deutsch und die verwaltete Datei nicht: {kept} Dateien (gehören importiert statt weggeräumt)")
 print(f"Nicht angefasst, weil höher aufgelöst als die verwaltete Datei: {higher} Dateien")
-print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
+print(f"{moved} Dateien verschoben nach {DEST}, Protokoll /var/tmp/aufraeumen-log.tsv" if GO else "Probelauf: nichts verschoben.")
