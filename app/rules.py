@@ -157,6 +157,14 @@ _HDR = re.compile(r"(?<![a-z0-9])(hdr(10)?(\+|plus)?|dv|dovi|dolby[ ._-]?vision|
 _BAD_AUDIO = re.compile(r"(?<![a-z0-9])((ac3|dts|aac|eac3)?(md|ld)|(mic|line)[ ._-]?dubbed)(?![a-z0-9])", re.I)
 
 
+_3D = re.compile(r"(?<![a-z0-9])(3d|h?[ ._-]?sbs|h[ ._-]?ou|half[ ._-]?(sbs|ou)|anaglyph)(?![a-z0-9])", re.I)
+
+
+def is_3d(title):
+    """3D-Fassung (Side-by-Side, Over-Under, Anaglyph) laut Release- oder Dateiname."""
+    return bool(_3D.search(title or ""))
+
+
 def compat_checks(title, ctx, cfg, target_bucket):
     """Prüfungen, die nichts mit Größe zu tun haben, aber die Wiedergabe verschlechtern können."""
     return [
@@ -164,6 +172,7 @@ def compat_checks(title, ctx, cfg, target_bucket):
         (not cfg["hdr_guard"] or ctx.get("hdr") or target_bucket == "2160" or not _HDR.search(title),
          "HDR-Release für SDR-Vorlage"),
         (not _BAD_AUDIO.search(title), "Ton aus Mitschnitt (MD/LD)"),
+        (not is_3d(title), "3D-Fassung"),
     ]
 
 

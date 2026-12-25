@@ -524,3 +524,13 @@ def test_prefer_usenet():
     assert rules._smallest([a, b], {"prefer_usenet": True}) is b
     assert rules._smallest([a, b], {"prefer_usenet": False}) is a
     assert rules._smallest([a], {"prefer_usenet": True}) is a          # nur Torrent vorhanden: wird genommen
+
+
+def test_3d_releases_rejected():
+    for t in ("Avatar.2009.3D.German.DL.1080p.BluRay.x264-GRP", "Film.2012.German.DL.1080p.HSBS.x264", "Film.2012.H-SBS.1080p",
+              "Film.2012.German.Half-OU.1080p.BluRay", "Film.2013.German.DL.1080p.BluRay.HOU.x264", "Film.3D.HOU.German"):
+        assert rules.is_3d(t), t
+        assert not all(ok for ok, _ in rules.compat_checks(t, {}, {"allow_av1": False, "hdr_guard": True}, "1080"))
+    for t in ("Layer.Cake.2004.German.DL.1080p.BDRip.h265-WOTT", "Hours.2013.German.DL.1080p.BluRay.x264", "3.Days.to.Kill.2014.German.DL.1080p",
+              "Soul.2020.German.DL.1080p.BluRay.x265", "Oui.ou.non.2010.German.1080p"):
+        assert not rules.is_3d(t), t
