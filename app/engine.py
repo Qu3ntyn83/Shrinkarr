@@ -373,7 +373,7 @@ def _finish(item, files, cfg):
 def _force_import(item, download_id):
     system = item["system"]
     found = arr.get(system, "/manualimport", downloadId=download_id, filterExistingFiles="false") or []
-    files = []
+    files, skipped = [], 0
     for f in found:
         other = rules.blocking_rejections({"rejections": [r.get("reason", "") if isinstance(r, dict) else r
                                                            for r in f.get("rejections") or []]})
@@ -389,6 +389,9 @@ def _force_import(item, download_id):
                 continue
             entry["seriesId"] = sid
             entry["episodeIds"] = [e["id"] for e in f["episodes"]]
+        if other and all("sample" in r.lower() for r in other):
+            skipped += 1                # Sample im Paket: nicht importieren, den Rest schon
+            continue
         if other:
             raise arr.ArrError("Import blockiert: " + other[0])
         files.append(entry)
@@ -396,7 +399,7 @@ def _force_import(item, download_id):
         raise arr.ArrError("Import blockiert, keine zuordenbaren Dateien")
     arr.call(system, "POST", "/command", body={"name": "ManualImport", "files": files, "importMode": "auto"})
     db.update_item(item["id"], forced=1, note="Import erzwungen, warte auf Abschluss")
-    db.log("info", system, item["title"], f"Blockierten Import durchgesetzt ({len(files)} Datei(en))")
+    db.log("info", system, item["title"], f"Blockierten Import durchgesetzt ({len(files)} Datei(en))" + (f", {skipped} Sample übergangen" if skipped else ""))
 
 
 def track(item, cfg, queue):

@@ -231,7 +231,10 @@ def manualimport(system: str, downloadId: str):
     rec = next(r for r in S["queue"][system] if r["downloadId"] == downloadId)
     return [{"path": "/downloads/" + rec["title"] + ".mkv", "movie": {"id": rec["movieId"]},
              "quality": BLURAY, "languages": [DE], "releaseGroup": "GRP",
-             "rejections": [{"reason": "Not an upgrade for existing movie file", "type": "permanent"}]}]
+             "rejections": [{"reason": "Not an upgrade for existing movie file", "type": "permanent"}]}] + ([
+            {"path": "/downloads/" + rec["title"] + "/Sample/sample.mkv", "movie": {"id": rec["movieId"]},
+             "quality": BLURAY, "languages": [DE], "rejections": [{"reason": "Sample", "type": "permanent"}]}]
+            if S.get("with_sample") else [])
 
 
 @app.post("/{system}/api/v3/command")

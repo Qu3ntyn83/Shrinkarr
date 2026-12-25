@@ -475,3 +475,29 @@ def test_api_masks_keys(fresh):
         db.upsert_item("radarr", "99", title="X", state="kein_treffer", last_search=time.time())
         assert c.post("/api/reset?state=kein_treffer").json() == {"reset": 1}
         assert db.items("ref='99'")[0]["state"] == "neu" and c.post("/api/reset?state=importiert").status_code == 422
+
+
+def test_force_import_skips_sample_and_retry(fresh):
+    """Liegt im Download ein Sample, wird nur dieses übergangen; ein alter Importfehler lässt sich ohne Neuladen wiederholen."""
+    db.save_settings({"dry_run": False, "quality_mode": "same_quality"})
+    engine.run()
+    httpx.post(MOCK + "/_advance")
+    mock_arr.S["with_sample"] = True
+    cfg = db.settings()
+    try:
+        engine.track_all(cfg)
+        b = by_title()["Blockiert (2020)"]
+        # Zustand wie vor 0.6.4: Import am Sample gescheitert
+        db.update_item(b["id"], state="fehler", note="Import blockiert: Sample")
+        from fastapi.testclient import TestClient
+        from app.main import app
+        with TestClient(app) as c:
+            assert c.post(f"/api/items/{b['id']}/retry-import").json()["state"] == "geladen"
+            assert c.post(f"/api/items/{by_title()['Dune (2021)']['id']}/retry-import").status_code == 409
+        engine.track_all(cfg)
+        cmds = httpx.get(MOCK + "/_state").json()["commands"]
+        assert cmds[0]["name"] == "ManualImport" and len(cmds[0]["files"]) == 1 and "ample" not in cmds[0]["files"][0]["path"]
+        engine.track_all(cfg)
+        assert by_title()["Blockiert (2020)"]["state"] == "importiert"
+    finally:
+        mock_arr.S.pop("with_sample", None)

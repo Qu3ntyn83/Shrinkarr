@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import arr, db, engine
 
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 WEB_USER, WEB_PASS = os.environ.get("WEB_USER", ""), os.environ.get("WEB_PASS", "")
 _stop = threading.Event()
@@ -184,6 +184,16 @@ def item_exclude(item_id: int):
 def item_reset(item_id: int):
     _item(item_id)
     db.update_item(item_id, state="neu", cand="", rejected="", note="", last_search=0, grab_ts=0, blocked_ts=0, forced=0)
+    return _public(db.item(item_id))
+
+
+@app.post("/api/items/{item_id}/retry-import")
+def item_retry_import(item_id: int):
+    """Fehlgeschlagenen Import erneut versuchen, ohne neu zu laden (der Download liegt noch in der Warteschlange)."""
+    it = _item(item_id)
+    if it["state"] != "fehler" or not it["grab_ts"]:
+        raise HTTPException(409, "Nur für geladene Titel mit Importfehler")
+    db.update_item(item_id, state="geladen", forced=0, blocked_ts=1, note="Import wird erneut versucht")
     return _public(db.item(item_id))
 
 
